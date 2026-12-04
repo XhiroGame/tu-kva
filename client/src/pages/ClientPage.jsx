@@ -71,19 +71,38 @@ export default function ClientPage() {
   const clientSearchCache = useRef(new Map())
   const activeAbortController = useRef(null)
 
+  // Cargar caché instantánea de marca por negocio para evitar parpadeo del color por defecto
+  const cachedBrand = (() => {
+    try {
+      const raw = localStorage.getItem(`cj_brand_${businessSlug}`)
+      return raw ? JSON.parse(raw) : null
+    } catch {
+      return null
+    }
+  })()
+
+  // Aplicar tema cacheado inmediatamente si existe
+  useEffect(() => {
+    if (cachedBrand?.branding) {
+      applyBusinessTheme(cachedBrand.branding)
+    }
+  }, [businessSlug])
+
   // Estados de mesa y establecimiento
   const [tableId, setTableId] = useState(null)
   const [tableName, setTableName] = useState('Cargando mesa...')
   const [tableStatus, setTableStatus] = useState('loading') // 'loading' | 'valid' | 'invalid'
-  const [businessName, setBusinessName] = useState('Tu K-VA')
-  const [businessBranding, setBusinessBranding] = useState({
-    subtitle: 'Cervecería & Música',
-    logoUrl: '',
-    primaryColor: '#f59e0b',
-    secondaryColor: '#f97316',
-    maxSongsPerWindow: 2,
-    windowMinutes: 10,
-  })
+  const [businessName, setBusinessName] = useState(cachedBrand?.name || '')
+  const [businessBranding, setBusinessBranding] = useState(
+    cachedBrand?.branding || {
+      subtitle: 'Música en Vivo',
+      logoUrl: '',
+      primaryColor: '#f59e0b',
+      secondaryColor: '#f97316',
+      maxSongsPerWindow: 2,
+      windowMinutes: 10,
+    }
+  )
 
   const maxSongsLimit = Math.max(1, parseInt(businessBranding?.maxSongsPerWindow, 10) || 2)
   const windowMinutesLimit = Math.max(1, parseInt(businessBranding?.windowMinutes, 10) || 10)
@@ -122,10 +141,20 @@ export default function ClientPage() {
           setTableName(tableRes.data.tableName)
           if (tableRes.data.businessName) {
             setBusinessName(tableRes.data.businessName)
+            document.title = `${tableRes.data.businessName} 🎵 Rockola Digital`
           }
           if (tableRes.data.branding) {
             setBusinessBranding((prev) => ({ ...prev, ...tableRes.data.branding }))
             applyBusinessTheme(tableRes.data.branding)
+            try {
+              localStorage.setItem(
+                `cj_brand_${businessSlug}`,
+                JSON.stringify({
+                  name: tableRes.data.businessName || businessSlug,
+                  branding: tableRes.data.branding,
+                })
+              )
+            } catch {}
           }
           setTableStatus('valid')
         } else {
@@ -377,6 +406,20 @@ export default function ClientPage() {
   }
 
   const isTypingSearch = activeTab === 'search' && searchQuery.trim().length > 0
+
+  // Pantalla de carga neutra mientras llega la identidad visual (nombre, logo y colores) del negocio
+  // Evita cualquier parpadeo con colores o nombre de otro establecimiento
+  if (tableStatus === 'loading' && !cachedBrand) {
+    return (
+      <div className="min-h-screen bg-[#080808] text-white flex flex-col items-center justify-center p-6 text-center">
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 className="w-9 h-9 text-white/80 animate-spin" />
+          <p className="text-sm font-semibold text-gray-300">Cargando rockola digital...</p>
+          <p className="text-[11px] text-gray-500">CJ Systems • Ing. Ciro José</p>
+        </div>
+      </div>
+    )
+  }
 
   if (tableStatus === 'invalid') {
     return (
