@@ -9,6 +9,7 @@ import {
 import toast from 'react-hot-toast'
 
 import Logo from '@/components/ui/Logo'
+import InstallPwaButton from '@/components/ui/InstallPwaButton'
 import { useApp } from '@/context/AppContext'
 import {
   getTables,
@@ -346,6 +347,8 @@ export default function AdminDashboardPage() {
 
           {/* Acciones de Cabecera */}
           <div className="flex items-center gap-2.5">
+            <InstallPwaButton compact className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-xl bg-green-500/15 hover:bg-green-500/25 text-green-400 border border-green-500/30 text-xs font-bold transition-all" />
+
             {/* Botón Control Remoto Móvil (Sin audio — para el teléfono del dueño) */}
             <Link
               to={`/remote/${businessSlug}`}
@@ -438,14 +441,10 @@ export default function AdminDashboardPage() {
               <span>Control Remoto</span>
             </Link>
 
-            <Link
-              to={`/player/${businessSlug}`}
-              target="_blank"
-              className="w-full py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 bg-beer-500/15 border border-beer-500/30 text-beer-400 active:scale-98 transition-all"
-            >
-              <MonitorSpeaker className="w-4 h-4" />
-              <span>Reproductor PC</span>
-            </Link>
+            <InstallPwaButton
+              compact
+              className="w-full py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 bg-green-500/15 border border-green-500/35 text-green-400 active:scale-98 transition-all"
+            />
           </div>
         </div>
 

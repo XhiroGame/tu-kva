@@ -27,6 +27,7 @@ import {
 import toast from 'react-hot-toast'
 
 import Logo from '@/components/ui/Logo'
+import InstallPwaButton from '@/components/ui/InstallPwaButton'
 import { formatDuration } from '@/components/queue/SongCard'
 import {
   getQueue,
@@ -273,6 +274,7 @@ export default function RemoteControlPage() {
           />
 
           <div className="flex items-center gap-2">
+            <InstallPwaButton compact />
             <Link
               to="/admin/dashboard"
               className="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300"
