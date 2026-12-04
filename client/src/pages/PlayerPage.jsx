@@ -25,6 +25,8 @@ export default function PlayerPage() {
   })
   const [isPlaying, setIsPlaying] = useState(false)
   const [isMuted, setIsMuted] = useState(false)
+  const [volume, setVolume] = useState(100)
+  const volumeRef = useRef(100)
   const [playerReady, setPlayerReady] = useState(false)
   const [needsAudioUnlock, setNeedsAudioUnlock] = useState(false)
   const [ambientGenre, setAmbientGenre] = useState('')
@@ -492,14 +494,31 @@ export default function PlayerPage() {
     }
   }, [businessSlug, isPlaying, currentTrack?.id, currentTrack?.songs?.provider_song_id])
 
+  const applyVolume = (nextVol) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(Number(nextVol))))
+    volumeRef.current = clamped
+    setVolume(clamped)
+    if (playerRef.current && typeof playerRef.current.setVolume === 'function') {
+      playerRef.current.setVolume(clamped)
+      if (clamped === 0) {
+        playerRef.current.mute?.()
+        setIsMuted(true)
+      } else {
+        playerRef.current.unMute?.()
+        setIsMuted(false)
+      }
+    }
+  }
+
   // 5c. Escuchar comandos en vivo desde el Control Remoto Móvil (/remote/:businessSlug)
-  // Permite que el dueño pause, salte, silencie o ponga canciones desde su celular sin reproducir audio en el teléfono
+  // Permite que el dueño pause, salte, silencie, ajuste volumen o ponga canciones desde su celular sin reproducir audio en el teléfono
   const remoteControlActionsRef = useRef({})
   useEffect(() => {
     remoteControlActionsRef.current = {
       togglePlay,
       handleSkip,
       toggleMute,
+      applyVolume,
       fetchQueue,
     }
   })
@@ -520,6 +539,12 @@ export default function PlayerPage() {
         } else if (action === 'toggle_mute') {
           remoteControlActionsRef.current.toggleMute?.()
           toast('Control Remoto: Silenciar / Sonido', { id: 'remote-cmd', duration: 2000 })
+        } else if (action === 'set_volume' && typeof payload?.volume === 'number') {
+          remoteControlActionsRef.current.applyVolume?.(payload.volume)
+          toast(`Control Remoto: Volumen ${Math.round(payload.volume)}%`, {
+            id: 'remote-vol',
+            duration: 1500,
+          })
         } else if (action === 'sync_queue') {
           remoteControlActionsRef.current.fetchQueue?.()
         }

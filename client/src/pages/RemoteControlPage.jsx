@@ -4,8 +4,10 @@ import {
   Play,
   Pause,
   SkipForward,
+  Volume1,
   Volume2,
   VolumeX,
+  Minus,
   Search,
   Plus,
   Zap,
@@ -57,6 +59,8 @@ export default function RemoteControlPage() {
   const [currentTrack, setCurrentTrack] = useState(null)
   const [queue, setQueue] = useState([])
   const [isRefreshing, setIsRefreshing] = useState(false)
+  const [volume, setVolume] = useState(80)
+  const volumeSendTimeoutRef = useRef(null)
 
   // Buscador móvil
   const [isSearchOpen, setIsSearchOpen] = useState(false)
@@ -114,7 +118,7 @@ export default function RemoteControlPage() {
   }, [businessSlug])
 
   // Enviar comando en vivo al Reproductor Central del PC
-  const sendCommand = async (action, label) => {
+  const sendCommand = async (action, label, extraPayload = {}) => {
     if (!remoteChannelRef.current) {
       toast.error('Conectando con el reproductor del PC...')
       return
@@ -123,12 +127,32 @@ export default function RemoteControlPage() {
       await remoteChannelRef.current.send({
         type: 'broadcast',
         event: 'remote_command',
-        payload: { action, sentAt: Date.now() },
+        payload: { action, ...extraPayload, sentAt: Date.now() },
       })
       if (label) toast.success(label, { id: 'remote-action', duration: 1800 })
-      setTimeout(() => fetchState(false), 700)
+      if (action !== 'set_volume') {
+        setTimeout(() => fetchState(false), 700)
+      }
     } catch {
       toast.error('No se pudo enviar el comando al computador')
+    }
+  }
+
+  // Cambiar volumen del Reproductor Central del PC (con debounce suave para la barra deslizante)
+  const handleVolumeChange = (nextVol, immediate = false) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(Number(nextVol))))
+    setVolume(clamped)
+
+    if (volumeSendTimeoutRef.current) {
+      clearTimeout(volumeSendTimeoutRef.current)
+    }
+
+    if (immediate) {
+      sendCommand('set_volume', `Volumen del PC: ${clamped}%`, { volume: clamped })
+    } else {
+      volumeSendTimeoutRef.current = setTimeout(() => {
+        sendCommand('set_volume', null, { volume: clamped })
+      }, 120)
     }
   }
 
@@ -344,9 +368,61 @@ export default function RemoteControlPage() {
               onClick={() => sendCommand('toggle_mute', 'Cambiando silencio en el PC...')}
               className="py-3 px-3 rounded-2xl bg-white/10 hover:bg-white/15 text-white font-bold text-xs flex flex-col items-center justify-center gap-1 active:scale-95 transition-all border border-white/10"
             >
-              <Volume2 className="w-5 h-5 text-gray-300" />
+              {volume === 0 ? (
+                <VolumeX className="w-5 h-5 text-red-400" />
+              ) : (
+                <Volume2 className="w-5 h-5 text-gray-300" />
+              )}
               <span>Silenciar</span>
             </button>
+          </div>
+
+          {/* Control de Volumen Remoto del Computador (Subir / Bajar) */}
+          <div className="pt-3 border-t border-white/10 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-gray-300 font-semibold flex items-center gap-1.5">
+                {volume === 0 ? (
+                  <VolumeX className="w-4 h-4 text-red-400" />
+                ) : volume < 50 ? (
+                  <Volume1 className="w-4 h-4 text-beer-400" />
+                ) : (
+                  <Volume2 className="w-4 h-4 text-beer-400" />
+                )}
+                <span>Volumen del Sonido (PC)</span>
+              </span>
+              <span className="badge-beer font-mono text-[11px] font-bold">{volume}%</span>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleVolumeChange(volume - 10, true)}
+                className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 flex items-center justify-center text-white active:scale-95 transition-all flex-shrink-0"
+                title="Bajar volumen (-10%)"
+              >
+                <Minus className="w-4 h-4" />
+              </button>
+
+              <input
+                type="range"
+                min="0"
+                max="100"
+                step="5"
+                value={volume}
+                onChange={(e) => handleVolumeChange(e.target.value, false)}
+                className="flex-1 h-2 rounded-lg appearance-none cursor-pointer bg-white/15 accent-amber-500"
+                aria-label="Volumen de la música en el computador"
+              />
+
+              <button
+                type="button"
+                onClick={() => handleVolumeChange(volume + 10, true)}
+                className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 flex items-center justify-center text-white active:scale-95 transition-all flex-shrink-0"
+                title="Subir volumen (+10%)"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         </div>
 
