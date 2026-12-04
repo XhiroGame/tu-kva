@@ -235,7 +235,7 @@ export default function SuperAdminDashboardPage() {
       applyBusinessTheme(biz.branding)
     }
     toast.success(`Entrando al panel de soporte de ${biz.name}`)
-    navigate('/admin/dashboard')
+    navigate(`/admin/dashboard?biz=${encodeURIComponent(biz.slug)}`)
   }
 
   // Métricas globales de toda tu plataforma CJ Systems

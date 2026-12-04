@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { 
   QrCode, Trash2, Plus, Download, ExternalLink, 
   LogOut, RefreshCw, Utensils, MonitorSpeaker,
@@ -24,8 +24,10 @@ import { BRAND_COLOR_PRESETS, applyBusinessTheme } from '@/lib/theme'
 
 export default function AdminDashboardPage() {
   const { user, business, setBusiness, isSuperAdmin, signOut } = useApp()
-  const businessSlug = business?.slug || 'tu-kva'
-  const businessName = business?.name || 'Tu K-VA'
+  const [searchParams] = useSearchParams()
+  const urlBizSlug = isSuperAdmin ? searchParams.get('biz') : null
+  const businessSlug = urlBizSlug || business?.slug || 'tu-kva'
+  const businessName = business?.slug === businessSlug ? business?.name || 'Tu K-VA' : businessSlug
   const currentBranding = business?.branding || {}
 
   const [activeTab, setActiveTab] = useState('stats') // 'stats' | 'tables' | 'branding'
@@ -95,6 +97,12 @@ export default function AdminDashboardPage() {
           maxTables: b.maxTables || 10,
         }
         setBrandingForm(updatedForm)
+        setBusiness({
+          id: res.business.id,
+          name: res.business.name,
+          slug: res.business.slug,
+          branding: b,
+        })
         applyBusinessTheme(b)
       }
     } catch (err) {

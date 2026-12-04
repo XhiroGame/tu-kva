@@ -10,12 +10,36 @@ import { applyBusinessTheme } from '@/lib/theme'
 
 const AppContext = createContext(null)
 
+const SUPERADMIN_BIZ_KEY = 'cj_superadmin_active_business'
+
 export function AppProvider({ children }) {
   const [session, setSession]         = useState(null)
   const [user, setUser]               = useState(null)
-  const [business, setBusiness]       = useState(null)
+  const [business, setBusinessState]  = useState(() => {
+    try {
+      const saved = sessionStorage.getItem(SUPERADMIN_BIZ_KEY)
+      return saved ? JSON.parse(saved) : null
+    } catch {
+      return null
+    }
+  })
   const [isSuperAdmin, setIsSuperAdmin] = useState(false)
   const [isLoading, setIsLoading]     = useState(true)
+
+  const setBusiness = (nextBizOrUpdater) => {
+    setBusinessState((prev) => {
+      const resolved =
+        typeof nextBizOrUpdater === 'function' ? nextBizOrUpdater(prev) : nextBizOrUpdater
+      try {
+        if (resolved) {
+          sessionStorage.setItem(SUPERADMIN_BIZ_KEY, JSON.stringify(resolved))
+        } else {
+          sessionStorage.removeItem(SUPERADMIN_BIZ_KEY)
+        }
+      } catch {}
+      return resolved
+    })
+  }
 
   const syncUserProfile = async (currentSession) => {
     if (!currentSession?.user) {
@@ -27,21 +51,36 @@ export function AppProvider({ children }) {
     try {
       const res = await getAdminProfile()
       if (res?.success && res.data) {
-        if (res.data.business) {
-          setBusiness(res.data.business)
-          applyBusinessTheme(res.data.business.branding)
+        const superFlag = Boolean(res.data.user?.isSuperAdmin)
+        setIsSuperAdmin(superFlag)
+
+        // Si es SuperAdmin y ya seleccionó un cliente para soporte (guardado en sessionStorage),
+        // respetar ese cliente y NO pisarlo con el negocio por defecto (tu-kva)
+        let savedSuperBiz = null
+        if (superFlag) {
+          try {
+            const raw = sessionStorage.getItem(SUPERADMIN_BIZ_KEY)
+            if (raw) savedSuperBiz = JSON.parse(raw)
+          } catch {}
         }
-        setIsSuperAdmin(Boolean(res.data.user?.isSuperAdmin))
+
+        const effectiveBiz = savedSuperBiz || res.data.business
+        if (effectiveBiz) {
+          setBusinessState(effectiveBiz)
+          applyBusinessTheme(effectiveBiz.branding)
+        }
       }
     } catch (err) {
       console.warn('No se pudo cargar perfil extendido, usando negocio por defecto:', err)
       const fallbackSlug = currentSession.user?.user_metadata?.business_slug || 'tu-kva'
       const fallbackName = currentSession.user?.user_metadata?.business_name || 'Tu K-VA'
-      setBusiness({
-        id: 'a1b2c3d4-0000-0000-0000-000000000001',
-        name: fallbackName,
-        slug: fallbackSlug,
-      })
+      setBusinessState((prev) =>
+        prev || {
+          id: 'a1b2c3d4-0000-0000-0000-000000000001',
+          name: fallbackName,
+          slug: fallbackSlug,
+        }
+      )
     }
   }
 
