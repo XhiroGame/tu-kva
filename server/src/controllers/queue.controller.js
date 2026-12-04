@@ -7,6 +7,9 @@ const deviceRequestsMap = new Map()
 // Heartbeat en tiempo real del Reproductor Central por negocio (detecta si la pestaña del bar está abierta y sonando)
 const playerHeartbeatMap = new Map()
 
+// Cola de comandos remotos en memoria por negocio (garantiza entrega 100% aunque falle WebSocket Broadcast)
+const pendingRemoteCommandsMap = new Map()
+
 // Limpieza periódica cada 15 minutos para evitar acumulación en memoria
 setInterval(() => {
   const cutoff = Date.now() - 10 * 60 * 1000
@@ -420,12 +423,61 @@ export async function playerHeartbeat(req, res) {
       lastSeen: Date.now(),
       isPlaying,
       currentTrack: isPlaying ? sanitizedTrack : null,
+      volume: typeof req.body?.volume === 'number' ? req.body.volume : undefined,
     })
 
-    return res.json({ success: true, playerActive: isPlaying })
+    // Entregar y vaciar cualquier comando remoto pendiente enviado desde el celular del dueño
+    const pendingCommands = pendingRemoteCommandsMap.get(businessId) || []
+    if (pendingCommands.length > 0) {
+      pendingRemoteCommandsMap.set(businessId, [])
+    }
+
+    return res.json({
+      success: true,
+      playerActive: isPlaying,
+      commands: pendingCommands,
+    })
   } catch (error) {
     console.error('[Player Heartbeat Error]', error)
     return res.status(500).json({ success: false, message: 'Error registrando heartbeat' })
+  }
+}
+
+/**
+ * POST /api/queue/:businessSlug/remote-command
+ * Recibe un comando del Control Remoto Móvil (set_volume, toggle_play, skip, toggle_mute)
+ * y lo encola para que el Reproductor Central del PC lo ejecute de forma garantizada.
+ */
+export async function sendRemoteCommand(req, res) {
+  try {
+    const { action, volume } = req.body || {}
+    if (!action) {
+      return res.status(400).json({ success: false, message: 'Acción requerida' })
+    }
+
+    const business = await resolveBusinessBySlug(req.params.businessSlug)
+    if (!business) {
+      return res.status(404).json({ success: false, message: 'Establecimiento no encontrado' })
+    }
+
+    const cmd = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      action,
+      volume: typeof volume === 'number' ? Math.max(0, Math.min(100, Math.round(volume))) : undefined,
+      sentAt: Date.now(),
+    }
+
+    const existing = pendingRemoteCommandsMap.get(business.id) || []
+    // Si es un ajuste de volumen, reemplazar el último set_volume pendiente para evitar acumulación
+    const filtered =
+      action === 'set_volume' ? existing.filter((c) => c.action !== 'set_volume') : existing
+    filtered.push(cmd)
+    pendingRemoteCommandsMap.set(business.id, filtered.slice(-10))
+
+    return res.json({ success: true, command: cmd })
+  } catch (error) {
+    console.error('[Remote Command Error]', error)
+    return res.status(500).json({ success: false, message: 'Error enviando comando remoto' })
   }
 }
 

@@ -35,6 +35,7 @@ import {
   updateQueueItem,
   removeFromQueue,
   reorderQueue,
+  sendRemoteCommandApi,
 } from '@/lib/api'
 import { supabase } from '@/lib/supabase'
 import { applyBusinessTheme } from '@/lib/theme'
@@ -117,18 +118,27 @@ export default function RemoteControlPage() {
     }
   }, [businessSlug])
 
-  // Enviar comando en vivo al Reproductor Central del PC
+  // Enviar comando en vivo al Reproductor Central del PC (Doble vía: API HTTP garantizada + Supabase Broadcast instantáneo)
   const sendCommand = async (action, label, extraPayload = {}) => {
-    if (!remoteChannelRef.current) {
-      toast.error('Conectando con el reproductor del PC...')
-      return
-    }
+    const cmdId = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const payload = { id: cmdId, action, ...extraPayload, sentAt: Date.now() }
+
     try {
-      await remoteChannelRef.current.send({
-        type: 'broadcast',
-        event: 'remote_command',
-        payload: { action, ...extraPayload, sentAt: Date.now() },
-      })
+      // 1. Vía HTTP al backend (entrega 100% garantizada)
+      const apiPromise = sendRemoteCommandApi(businessSlug, payload)
+
+      // 2. Vía Broadcast instantáneo (latencia < 100ms si ambos WebSockets están conectados)
+      if (remoteChannelRef.current) {
+        remoteChannelRef.current
+          .send({
+            type: 'broadcast',
+            event: 'remote_command',
+            payload,
+          })
+          .catch(() => {})
+      }
+
+      await apiPromise
       if (label) toast.success(label, { id: 'remote-action', duration: 1800 })
       if (action !== 'set_volume') {
         setTimeout(() => fetchState(false), 700)

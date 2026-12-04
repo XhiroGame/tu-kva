@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { getQueue, addToQueue, updateQueueStatus, removeFromQueue, reorderQueue, playerHeartbeat } from '../controllers/queue.controller.js'
+import { getQueue, addToQueue, updateQueueStatus, removeFromQueue, reorderQueue, playerHeartbeat, sendRemoteCommand } from '../controllers/queue.controller.js'
 import { requireAuth, optionalAuth } from '../middleware/auth.middleware.js'
 
 const router = Router()
@@ -9,6 +9,7 @@ const router = Router()
  */
 router.get('/:businessSlug', getQueue)
 router.post('/:businessSlug/heartbeat', requireAuth, playerHeartbeat)
+router.post('/:businessSlug/remote-command', requireAuth, sendRemoteCommand)
 router.post('/', optionalAuth, addToQueue)
 router.put('/reorder', requireAuth, reorderQueue)
 router.patch('/:itemId', requireAuth, updateQueueStatus)

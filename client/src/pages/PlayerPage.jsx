@@ -467,18 +467,57 @@ export default function PlayerPage() {
     }
   }, [businessSlug])
 
-  // 5b. Heartbeat de presencia del Reproductor Central:
-  // Informa cada 8s (y al cambiar de canción) si el reproductor está abierto y qué canción está sonando
-  // (tanto pedidos de mesas como música aleatoria/ambiente) para que los celulares siempre vean "Sonando ahora"
+  const executedCommandIdsRef = useRef(new Set())
+
+  const executeRemoteCommand = (payload) => {
+    const action = payload?.action
+    if (!action) return
+    if (payload?.id) {
+      if (executedCommandIdsRef.current.has(payload.id)) return
+      executedCommandIdsRef.current.add(payload.id)
+      if (executedCommandIdsRef.current.size > 50) {
+        const first = executedCommandIdsRef.current.values().next().value
+        executedCommandIdsRef.current.delete(first)
+      }
+    }
+
+    if (action === 'toggle_play') {
+      remoteControlActionsRef.current.togglePlay?.()
+      toast('Control Remoto: Play / Pausa', { id: 'remote-cmd', duration: 2000 })
+    } else if (action === 'skip') {
+      remoteControlActionsRef.current.handleSkip?.()
+      toast('Control Remoto: Siguiente canción', { id: 'remote-cmd', duration: 2000 })
+    } else if (action === 'toggle_mute') {
+      remoteControlActionsRef.current.toggleMute?.()
+      toast('Control Remoto: Silenciar / Sonido', { id: 'remote-cmd', duration: 2000 })
+    } else if (action === 'set_volume' && typeof payload?.volume === 'number') {
+      remoteControlActionsRef.current.applyVolume?.(payload.volume)
+      toast(`Control Remoto: Volumen ${Math.round(payload.volume)}%`, {
+        id: 'remote-vol',
+        duration: 1500,
+      })
+    } else if (action === 'sync_queue') {
+      remoteControlActionsRef.current.fetchQueue?.()
+    }
+  }
+
+  // 5b. Heartbeat de presencia del Reproductor Central (cada 2.5s):
+  // Reporta qué canción está sonando y recibe de vuelta cualquier comando remoto pendiente (volumen, pausa, skip)
   useEffect(() => {
     const ping = (playingState) => {
-      sendPlayerHeartbeat(businessSlug, playingState, currentTrackRef.current).catch(() => {})
+      sendPlayerHeartbeat(businessSlug, playingState, currentTrackRef.current)
+        .then((res) => {
+          if (Array.isArray(res?.commands) && res.commands.length > 0) {
+            res.commands.forEach((cmd) => executeRemoteCommand(cmd))
+          }
+        })
+        .catch(() => {})
     }
 
     ping(isPlaying)
     const hbInterval = setInterval(() => {
       ping(isPlaying)
-    }, 8000)
+    }, 2500)
 
     const handleBeforeUnload = () => {
       ping(false)
@@ -499,19 +538,19 @@ export default function PlayerPage() {
     volumeRef.current = clamped
     setVolume(clamped)
     if (playerRef.current && typeof playerRef.current.setVolume === 'function') {
-      playerRef.current.setVolume(clamped)
       if (clamped === 0) {
+        playerRef.current.setVolume(0)
         playerRef.current.mute?.()
         setIsMuted(true)
       } else {
         playerRef.current.unMute?.()
+        playerRef.current.setVolume(clamped)
         setIsMuted(false)
       }
     }
   }
 
-  // 5c. Escuchar comandos en vivo desde el Control Remoto Móvil (/remote/:businessSlug)
-  // Permite que el dueño pause, salte, silencie, ajuste volumen o ponga canciones desde su celular sin reproducir audio en el teléfono
+  // 5c. Escuchar comandos en vivo desde el Control Remoto Móvil (/remote/:businessSlug) vía Broadcast instantáneo
   const remoteControlActionsRef = useRef({})
   useEffect(() => {
     remoteControlActionsRef.current = {
@@ -527,27 +566,7 @@ export default function PlayerPage() {
     const remoteChannel = supabase
       .channel(`remote-control-${businessSlug}`)
       .on('broadcast', { event: 'remote_command' }, ({ payload }) => {
-        const action = payload?.action
-        if (!action) return
-
-        if (action === 'toggle_play') {
-          remoteControlActionsRef.current.togglePlay?.()
-          toast('Control Remoto: Play / Pausa', { id: 'remote-cmd', duration: 2000 })
-        } else if (action === 'skip') {
-          remoteControlActionsRef.current.handleSkip?.()
-          toast('Control Remoto: Siguiente canción', { id: 'remote-cmd', duration: 2000 })
-        } else if (action === 'toggle_mute') {
-          remoteControlActionsRef.current.toggleMute?.()
-          toast('Control Remoto: Silenciar / Sonido', { id: 'remote-cmd', duration: 2000 })
-        } else if (action === 'set_volume' && typeof payload?.volume === 'number') {
-          remoteControlActionsRef.current.applyVolume?.(payload.volume)
-          toast(`Control Remoto: Volumen ${Math.round(payload.volume)}%`, {
-            id: 'remote-vol',
-            duration: 1500,
-          })
-        } else if (action === 'sync_queue') {
-          remoteControlActionsRef.current.fetchQueue?.()
-        }
+        executeRemoteCommand(payload)
       })
       .subscribe()
 
@@ -733,6 +752,9 @@ export default function PlayerPage() {
             } else if (event.data === 1) {
               retryCountRef.current = 0
               setIsPlaying(true)
+              if (playerRef.current && typeof playerRef.current.setVolume === 'function') {
+                playerRef.current.setVolume(volumeRef.current)
+              }
             } else if (event.data === 2) {
               setIsPlaying(false)
             }

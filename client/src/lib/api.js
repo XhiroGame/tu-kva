@@ -158,6 +158,15 @@ export const sendPlayerHeartbeat = (businessSlug, isPlaying, currentTrack = null
   })
 
 /**
+ * Envía un comando remoto desde el celular del dueño al Reproductor Central del PC (HTTP garantizado)
+ */
+export const sendRemoteCommandApi = (businessSlug, payload) =>
+  apiFetch(`/queue/${businessSlug}/remote-command`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+
+/**
  * Update a queue item (admin only: status, position).
  * @param {string} itemId
  * @param {object} updates
