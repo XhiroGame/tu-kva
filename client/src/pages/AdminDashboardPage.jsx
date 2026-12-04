@@ -23,11 +23,11 @@ import { supabase } from '@/lib/supabase'
 import { BRAND_COLOR_PRESETS, applyBusinessTheme } from '@/lib/theme'
 
 export default function AdminDashboardPage() {
-  const { user, business, setBusiness, isSuperAdmin, signOut } = useApp()
+  const { user, business, setBusiness, isSuperAdmin, isLoading, signOut } = useApp()
   const [searchParams] = useSearchParams()
   const urlBizSlug = isSuperAdmin ? searchParams.get('biz') : null
-  const businessSlug = urlBizSlug || business?.slug || 'tu-kva'
-  const businessName = business?.slug === businessSlug ? business?.name || 'Tu K-VA' : businessSlug
+  const businessSlug = urlBizSlug || business?.slug || ''
+  const businessName = business?.slug === businessSlug ? business?.name || businessSlug : businessSlug
   const currentBranding = business?.branding || {}
 
   const [activeTab, setActiveTab] = useState('stats') // 'stats' | 'tables' | 'branding'
@@ -79,6 +79,7 @@ export default function AdminDashboardPage() {
   }
 
   const fetchBrandingConfig = async () => {
+    if (!businessSlug) return
     try {
       const res = await getBusinessBranding(businessSlug)
       if (res?.success && res.business) {
@@ -97,12 +98,14 @@ export default function AdminDashboardPage() {
           maxTables: b.maxTables || 10,
         }
         setBrandingForm(updatedForm)
-        setBusiness({
-          id: res.business.id,
-          name: res.business.name,
-          slug: res.business.slug,
-          branding: b,
-        })
+        if (isSuperAdmin || res.business.slug === business?.slug) {
+          setBusiness({
+            id: res.business.id,
+            name: res.business.name,
+            slug: res.business.slug,
+            branding: b,
+          })
+        }
         applyBusinessTheme(b)
       }
     } catch (err) {
@@ -111,10 +114,12 @@ export default function AdminDashboardPage() {
   }
 
   useEffect(() => {
+    if (!businessSlug) return
     fetchBrandingConfig()
   }, [businessSlug])
 
   useEffect(() => {
+    if (!businessSlug) return
     if (activeTab === 'stats') {
       fetchStatsAndHistory()
     }
@@ -122,6 +127,7 @@ export default function AdminDashboardPage() {
 
   // Cargar lista de mesas y códigos QR
   const fetchTables = async () => {
+    if (!businessSlug) return
     try {
       const res = await getTables(businessSlug)
       if (res?.success) {
@@ -134,6 +140,7 @@ export default function AdminDashboardPage() {
 
   // Suscripción Realtime para sincronización de mesas
   useEffect(() => {
+    if (!businessSlug) return
     fetchTables()
 
     const channel = supabase
@@ -259,6 +266,15 @@ export default function AdminDashboardPage() {
     } finally {
       setIsSavingBranding(false)
     }
+  }
+
+  if (isLoading || !businessSlug) {
+    return (
+      <div className="min-h-screen bg-[#080808] text-white flex flex-col items-center justify-center p-6">
+        <RefreshCw className="w-8 h-8 text-white/70 animate-spin mb-3" />
+        <p className="text-sm text-gray-400">Cargando panel del establecimiento...</p>
+      </div>
+    )
   }
 
   return (

@@ -25,6 +25,7 @@ export function AppProvider({ children }) {
   })
   const [isSuperAdmin, setIsSuperAdmin] = useState(false)
   const [isLoading, setIsLoading]     = useState(true)
+  const [isProfileLoading, setIsProfileLoading] = useState(false)
 
   const setBusiness = (nextBizOrUpdater) => {
     setBusinessState((prev) => {
@@ -45,9 +46,11 @@ export function AppProvider({ children }) {
     if (!currentSession?.user) {
       setBusiness(null)
       setIsSuperAdmin(false)
+      setIsProfileLoading(false)
       return
     }
 
+    setIsProfileLoading(true)
     try {
       const res = await getAdminProfile()
       if (res?.success && res.data) {
@@ -55,12 +58,16 @@ export function AppProvider({ children }) {
         setIsSuperAdmin(superFlag)
 
         // Si es SuperAdmin y ya seleccionó un cliente para soporte (guardado en sessionStorage),
-        // respetar ese cliente y NO pisarlo con el negocio por defecto (tu-kva)
+        // respetar ese cliente; si es un cliente normal, SIEMPRE usar su negocio real del servidor
         let savedSuperBiz = null
         if (superFlag) {
           try {
             const raw = sessionStorage.getItem(SUPERADMIN_BIZ_KEY)
             if (raw) savedSuperBiz = JSON.parse(raw)
+          } catch {}
+        } else {
+          try {
+            sessionStorage.removeItem(SUPERADMIN_BIZ_KEY)
           } catch {}
         }
 
@@ -71,7 +78,7 @@ export function AppProvider({ children }) {
         }
       }
     } catch (err) {
-      console.warn('No se pudo cargar perfil extendido, usando negocio por defecto:', err)
+      console.warn('No se pudo cargar perfil extendido, usando metadata del usuario:', err)
       const fallbackSlug = currentSession.user?.user_metadata?.business_slug || 'tu-kva'
       const fallbackName = currentSession.user?.user_metadata?.business_name || 'Tu K-VA'
       setBusinessState((prev) =>
@@ -81,6 +88,8 @@ export function AppProvider({ children }) {
           slug: fallbackSlug,
         }
       )
+    } finally {
+      setIsProfileLoading(false)
     }
   }
 
@@ -124,7 +133,7 @@ export function AppProvider({ children }) {
     business,
     setBusiness,
     isSuperAdmin,
-    isLoading,
+    isLoading: isLoading || isProfileLoading,
     isAuthenticated: !!session,
     signOut,
     refreshProfile: () => syncUserProfile(session),
