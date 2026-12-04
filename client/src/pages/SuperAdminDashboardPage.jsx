@@ -64,6 +64,7 @@ export default function SuperAdminDashboardPage() {
     initialTablesCount: 5,
     maxSongsPerWindow: 2,
     windowMinutes: 10,
+    rateLimitMode: 'table_and_device',
     planTier: 'basico',
   })
 
@@ -152,6 +153,7 @@ export default function SuperAdminDashboardPage() {
           initialTablesCount: 5,
           maxSongsPerWindow: 2,
           windowMinutes: 10,
+          rateLimitMode: 'table_and_device',
           planTier: 'basico',
         })
         await fetchAllBusinesses()
@@ -514,10 +516,10 @@ export default function SuperAdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-gray-300 mb-1.5">
-                      Canciones permitidas por mesa
+                      Canciones permitidas
                     </label>
                     <div className="relative">
                       <Music className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
@@ -540,7 +542,7 @@ export default function SuperAdminDashboardPage() {
 
                   <div>
                     <label className="block text-xs font-semibold text-gray-300 mb-1.5">
-                      Tiempo de espera (en minutos)
+                      Tiempo de espera (minutos)
                     </label>
                     <div className="relative">
                       <Clock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
@@ -559,6 +561,26 @@ export default function SuperAdminDashboardPage() {
                         required
                       />
                     </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-300 mb-1.5">
+                      Modo de Control
+                    </label>
+                    <select
+                      value={newBizForm.rateLimitMode}
+                      onChange={(e) =>
+                        setNewBizForm((prev) => ({ ...prev, rateLimitMode: e.target.value }))
+                      }
+                      className="input-field text-sm"
+                    >
+                      <option value="table_and_device" className="bg-dark-100 text-white">
+                        Por Mesa QR y Teléfono
+                      </option>
+                      <option value="device_only" className="bg-dark-100 text-white">
+                        Solo por Teléfono (QRs compartidos)
+                      </option>
+                    </select>
                   </div>
                 </div>
               </div>
@@ -897,12 +919,15 @@ export default function SuperAdminDashboardPage() {
                       </div>
 
                       <p>
-                        <strong className="text-gray-300">Regla por mesa:</strong>{' '}
+                        <strong className="text-gray-300">Regla:</strong>{' '}
                         <span className="text-beer-400 font-semibold">
                           {(biz.branding?.maxSongsPerWindow || 2) === 1
                             ? '1 canción'
                             : `${biz.branding?.maxSongsPerWindow || 2} canciones`}{' '}
                           cada {biz.branding?.windowMinutes || 10} min
+                        </span>{' '}
+                        <span className="text-[11px] text-gray-400">
+                          ({biz.branding?.rateLimitMode === 'device_only' ? 'Solo por teléfono' : 'Por mesa y teléfono'})
                         </span>
                       </p>
                       <p>

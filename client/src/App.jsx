@@ -5,6 +5,7 @@ import { AppProvider } from '@/context/AppContext'
 import LandingPage from '@/pages/LandingPage'
 import ClientPage from '@/pages/ClientPage'
 import PlayerPage from '@/pages/PlayerPage'
+import RemoteControlPage from '@/pages/RemoteControlPage'
 import AdminLoginPage from '@/pages/AdminLoginPage'
 import AdminDashboardPage from '@/pages/AdminDashboardPage'
 import SuperAdminLoginPage from '@/pages/SuperAdminLoginPage'
@@ -62,6 +63,16 @@ function App() {
             element={
               <ProtectedRoute>
                 <PlayerPage />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Control Remoto Móvil (Sin audio — manipula el reproductor del PC sin interferirse) */}
+          <Route
+            path="/remote/:businessSlug"
+            element={
+              <ProtectedRoute>
+                <RemoteControlPage />
               </ProtectedRoute>
             }
           />

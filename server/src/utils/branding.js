@@ -29,6 +29,7 @@ const DEFAULT_BRANDING = {
   secondaryColor: '#f97316',
   maxSongsPerWindow: 2,
   windowMinutes: 10,
+  rateLimitMode: 'table_and_device', // 'table_and_device' | 'device_only'
   planTier: 'basico',
   planLabel: 'Plan Básico',
   maxTables: 10,
@@ -82,6 +83,8 @@ export async function getBusinessBranding(businessId) {
         Number.isFinite(Number(parsedColors.windowMinutes)) && Number(parsedColors.windowMinutes) >= 1
           ? Math.min(Math.max(parseInt(parsedColors.windowMinutes, 10), 1), 180)
           : DEFAULT_BRANDING.windowMinutes,
+      rateLimitMode:
+        parsedColors.rateLimitMode === 'device_only' ? 'device_only' : 'table_and_device',
       planTier: planCfg.planTier,
       planLabel: planCfg.planLabel,
       maxTables: planCfg.maxTables,
@@ -100,7 +103,18 @@ export async function getBusinessBranding(businessId) {
  */
 export async function saveBusinessBranding(
   businessId,
-  { name, subtitle, logoUrl, primaryColor, secondaryColor, maxSongsPerWindow, windowMinutes, planTier, maxTables }
+  {
+    name,
+    subtitle,
+    logoUrl,
+    primaryColor,
+    secondaryColor,
+    maxSongsPerWindow,
+    windowMinutes,
+    rateLimitMode,
+    planTier,
+    maxTables,
+  }
 ) {
   if (!businessId) throw new Error('businessId requerido')
 
@@ -124,6 +138,11 @@ export async function saveBusinessBranding(
       ? Math.min(Math.max(parseInt(windowMinutes, 10) || DEFAULT_BRANDING.windowMinutes, 1), 180)
       : existing.windowMinutes || DEFAULT_BRANDING.windowMinutes
 
+  const parsedRateLimitMode =
+    rateLimitMode === 'device_only' || rateLimitMode === 'table_and_device'
+      ? rateLimitMode
+      : existing.rateLimitMode || DEFAULT_BRANDING.rateLimitMode
+
   const targetTier = planTier !== undefined && planTier !== null && planTier !== ''
     ? planTier
     : existing.planTier || DEFAULT_BRANDING.planTier
@@ -141,6 +160,7 @@ export async function saveBusinessBranding(
       : existing.secondaryColor || DEFAULT_BRANDING.secondaryColor,
     maxSongsPerWindow: parsedMaxSongs,
     windowMinutes: parsedWindowMinutes,
+    rateLimitMode: parsedRateLimitMode,
     planTier: planCfg.planTier,
     planLabel: planCfg.planLabel,
     maxTables: planCfg.maxTables,
@@ -162,6 +182,7 @@ export async function saveBusinessBranding(
           secondaryColor: cleanBranding.secondaryColor,
           maxSongsPerWindow: cleanBranding.maxSongsPerWindow,
           windowMinutes: cleanBranding.windowMinutes,
+          rateLimitMode: cleanBranding.rateLimitMode,
           planTier: cleanBranding.planTier,
           maxTables: cleanBranding.maxTables,
         }),

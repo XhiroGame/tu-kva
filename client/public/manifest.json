@@ -1,0 +1,17 @@
+{
+  "name": "CJ Systems · Rockola Digital",
+  "short_name": "CJ Rockola",
+  "description": "Control remoto y plataforma musical interactiva por QR",
+  "start_url": "/admin/login",
+  "display": "standalone",
+  "background_color": "#080808",
+  "theme_color": "#f59e0b",
+  "icons": [
+    {
+      "src": "/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -209,10 +209,13 @@ export async function addToQueue(req, res) {
       })
     }
 
-    // 5. Regla Antimonopolio configurable por negocio (ej: 1 canción c/ 15 min, o 2 canciones c/ 10 min)
+    // 5. Regla Antimonopolio configurable por negocio:
+    // - 'table_and_device' (por defecto): limita por mesa QR y por teléfono/dispositivo
+    // - 'device_only' (ideal para pocos QRs grandes compartidos): limita ÚNICAMENTE por teléfono/dispositivo
     const bizConfig = await getBusinessBranding(business.id)
     const maxSongsPerWindow = Math.max(1, parseInt(bizConfig?.maxSongsPerWindow, 10) || 2)
     const windowMinutes = Math.max(1, parseInt(bizConfig?.windowMinutes, 10) || 10)
+    const rateLimitMode = bizConfig?.rateLimitMode === 'device_only' ? 'device_only' : 'table_and_device'
     const windowMs = windowMinutes * 60 * 1000
     const songsLabel = maxSongsPerWindow === 1 ? '1 canción' : `${maxSongsPerWindow} canciones`
 
@@ -222,8 +225,8 @@ export async function addToQueue(req, res) {
     const now = Date.now()
 
     if (isClientOrder) {
-      // 5.a Por Código QR / Mesa en Base de Datos
-      if (tableId) {
+      // 5.a Por Código QR / Mesa en Base de Datos (solo si el negocio usa modo 'table_and_device')
+      if (rateLimitMode === 'table_and_device' && tableId) {
         const windowAgoIso = new Date(now - windowMs).toISOString()
         const { data: recentRequests } = await supabaseAdmin
           .from('playlist_queue')
@@ -244,14 +247,14 @@ export async function addToQueue(req, res) {
         }
       }
 
-      // 5.b Por Dispositivo Móvil en Memoria
+      // 5.b Por Dispositivo Móvil / Teléfono en Memoria (aplica siempre)
       const currentTimestamps = (deviceRequestsMap.get(deviceKey) || []).filter((t) => t > now - windowMs)
       if (currentTimestamps.length >= maxSongsPerWindow) {
         const oldestTime = currentTimestamps[0]
         const minutesRemaining = Math.max(1, Math.ceil((oldestTime + windowMs - now) / 60000))
         return res.status(429).json({
           success: false,
-          message: `Has alcanzado el límite de ${songsLabel} cada ${windowMinutes} minutos desde este dispositivo. Podrás pedir otra en aprox. ${minutesRemaining} min.`,
+          message: `Has alcanzado el límite de ${songsLabel} cada ${windowMinutes} minutos desde este teléfono. Podrás pedir otra en aprox. ${minutesRemaining} min.`,
           minutesRemaining,
         })
       }

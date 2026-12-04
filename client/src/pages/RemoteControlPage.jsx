@@ -1,0 +1,534 @@
+import React, { useState, useEffect, useRef } from 'react'
+import { useParams, Link } from 'react-router-dom'
+import {
+  Play,
+  Pause,
+  SkipForward,
+  Volume2,
+  VolumeX,
+  Search,
+  Plus,
+  Zap,
+  Trash2,
+  ArrowUp,
+  ArrowDown,
+  Radio,
+  Smartphone,
+  MonitorSpeaker,
+  RefreshCw,
+  Loader2,
+  X,
+  LayoutDashboard,
+  CheckCircle2,
+  WifiOff,
+} from 'lucide-react'
+import toast from 'react-hot-toast'
+
+import Logo from '@/components/ui/Logo'
+import { formatDuration } from '@/components/queue/SongCard'
+import {
+  getQueue,
+  searchSongs,
+  addToQueue,
+  updateQueueItem,
+  removeFromQueue,
+  reorderQueue,
+} from '@/lib/api'
+import { supabase } from '@/lib/supabase'
+import { applyBusinessTheme } from '@/lib/theme'
+
+/**
+ * Control Remoto Móvil (DJ / Barra) — CJ Systems
+ * Route: /remote/:businessSlug
+ *
+ * NO reproduce audio ni carga el video de YouTube en el teléfono.
+ * Envía órdenes en tiempo real al Reproductor Central del PC (/player/:businessSlug),
+ * por lo que el dueño puede bloquear/apagar la pantalla de su teléfono sin interrumpir la música.
+ */
+export default function RemoteControlPage() {
+  const { businessSlug = 'tu-kva' } = useParams()
+
+  const [businessName, setBusinessName] = useState('Mi Bar')
+  const [businessBranding, setBusinessBranding] = useState({
+    subtitle: 'Control Remoto DJ',
+    logoUrl: '',
+  })
+  const [playerActive, setPlayerActive] = useState(false)
+  const [currentTrack, setCurrentTrack] = useState(null)
+  const [queue, setQueue] = useState([])
+  const [isRefreshing, setIsRefreshing] = useState(false)
+
+  // Buscador móvil
+  const [isSearchOpen, setIsSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchResults, setSearchResults] = useState([])
+  const [isSearching, setIsSearching] = useState(false)
+  const [busySongId, setBusySongId] = useState(null)
+
+  const remoteChannelRef = useRef(null)
+
+  // Cargar cola y estado actual del Reproductor del PC
+  const fetchState = async (showSpinner = false) => {
+    if (showSpinner) setIsRefreshing(true)
+    try {
+      const res = await getQueue(businessSlug)
+      if (res?.success) {
+        if (res.business?.name) setBusinessName(res.business.name)
+        if (res.business?.branding) {
+          setBusinessBranding((prev) => ({ ...prev, ...res.business.branding }))
+          applyBusinessTheme(res.business.branding)
+        }
+        setPlayerActive(Boolean(res.playerActive))
+        setCurrentTrack(res.currentTrack || null)
+        setQueue(res.queue || [])
+      }
+    } catch (err) {
+      console.warn('Error syncing remote state:', err)
+    } finally {
+      if (showSpinner) setIsRefreshing(false)
+    }
+  }
+
+  // Suscripción en tiempo real a la cola + canal Broadcast para enviar comandos al PC
+  useEffect(() => {
+    fetchState(true)
+
+    const dbChannel = supabase
+      .channel(`remote-db-${businessSlug}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'playlist_queue' }, () => {
+        fetchState(false)
+      })
+      .subscribe()
+
+    const cmdChannel = supabase.channel(`remote-control-${businessSlug}`).subscribe()
+    remoteChannelRef.current = cmdChannel
+
+    const poll = setInterval(() => fetchState(false), 5000)
+
+    return () => {
+      supabase.removeChannel(dbChannel)
+      supabase.removeChannel(cmdChannel)
+      remoteChannelRef.current = null
+      clearInterval(poll)
+    }
+  }, [businessSlug])
+
+  // Enviar comando en vivo al Reproductor Central del PC
+  const sendCommand = async (action, label) => {
+    if (!remoteChannelRef.current) {
+      toast.error('Conectando con el reproductor del PC...')
+      return
+    }
+    try {
+      await remoteChannelRef.current.send({
+        type: 'broadcast',
+        event: 'remote_command',
+        payload: { action, sentAt: Date.now() },
+      })
+      if (label) toast.success(label, { id: 'remote-action', duration: 1800 })
+      setTimeout(() => fetchState(false), 700)
+    } catch {
+      toast.error('No se pudo enviar el comando al computador')
+    }
+  }
+
+  // Búsqueda musical para el dueño / DJ
+  useEffect(() => {
+    if (!searchQuery.trim()) {
+      setSearchResults([])
+      setIsSearching(false)
+      return
+    }
+
+    setIsSearching(true)
+    const timer = setTimeout(async () => {
+      try {
+        const res = await searchSongs(searchQuery.trim(), { limit: 25 })
+        if (res?.data) {
+          setSearchResults(res.data.filter((s) => s.duration > 30 && s.duration < 600))
+        }
+      } catch (err) {
+        console.warn('Remote search error:', err)
+      } finally {
+        setIsSearching(false)
+      }
+    }, 350)
+
+    return () => clearTimeout(timer)
+  }, [searchQuery])
+
+  // Sonar Ya en el PC desde el teléfono
+  const handlePlayNow = async (song) => {
+    if (busySongId) return
+    setBusySongId(`play-${song.provider_song_id}`)
+    try {
+      const queueRes = await addToQueue({ businessSlug, song })
+      if (queueRes?.data?.id) {
+        await updateQueueItem(queueRes.data.id, { status: 'playing' })
+        await sendCommand('sync_queue')
+      }
+      toast.success(`Enviado al PC: ${song.title}`)
+      setIsSearchOpen(false)
+      setSearchQuery('')
+      fetchState(false)
+    } catch (err) {
+      toast.error(err.message || 'No se pudo enviar la canción')
+    } finally {
+      setBusySongId(null)
+    }
+  }
+
+  // Agregar a la fila del PC desde el teléfono
+  const handleAddToQueue = async (song) => {
+    if (busySongId) return
+    setBusySongId(`queue-${song.provider_song_id}`)
+    try {
+      await addToQueue({ businessSlug, song })
+      toast.success(`Agregada a la fila: ${song.title}`)
+      setIsSearchOpen(false)
+      setSearchQuery('')
+      fetchState(false)
+    } catch (err) {
+      toast.error(err.message || 'No se pudo agregar a la fila')
+    } finally {
+      setBusySongId(null)
+    }
+  }
+
+  // Eliminar una canción de la fila
+  const handleRemove = async (itemId, title) => {
+    try {
+      await removeFromQueue(itemId)
+      setQueue((prev) => prev.filter((i) => i.id !== itemId))
+      toast.success(`"${title}" eliminada de la fila`)
+    } catch (err) {
+      toast.error(err.message || 'No se pudo eliminar')
+    }
+  }
+
+  // Mover canción arriba o abajo en la fila (ideal para pantallas táctiles)
+  const handleMove = async (index, direction) => {
+    const targetIndex = index + direction
+    if (targetIndex < 0 || targetIndex >= queue.length) return
+
+    const prev = [...queue]
+    const next = [...queue]
+    const [moved] = next.splice(index, 1)
+    next.splice(targetIndex, 0, moved)
+
+    setQueue(next)
+    try {
+      await reorderQueue(next.map((i) => i.id))
+      toast.success('Orden actualizado', { id: 'remote-order', duration: 1500 })
+    } catch {
+      setQueue(prev)
+      toast.error('No se pudo reordenar')
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-dark-950 text-white font-sans flex flex-col justify-between pb-24">
+      <div className="w-full max-w-lg mx-auto px-4 pt-4 space-y-4">
+        {/* Cabecera Móvil */}
+        <header className="flex items-center justify-between border-b border-white/10 pb-3">
+          <Logo
+            size="sm"
+            businessName={businessName}
+            subtitle="Control Remoto DJ"
+            logoUrl={businessBranding.logoUrl}
+          />
+
+          <div className="flex items-center gap-2">
+            <Link
+              to="/admin/dashboard"
+              className="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300"
+              title="Panel Administrativo"
+            >
+              <LayoutDashboard className="w-4 h-4 text-beer-400" />
+            </Link>
+            <button
+              type="button"
+              onClick={() => fetchState(true)}
+              className="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300"
+              title="Sincronizar"
+            >
+              <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-beer-400' : ''}`} />
+            </button>
+          </div>
+        </header>
+
+        {/* Estado de conexión con el Computador Central */}
+        <div
+          className={`px-3.5 py-2.5 rounded-2xl border flex items-center justify-between text-xs ${
+            playerActive
+              ? 'bg-green-500/10 border-green-500/30 text-green-300'
+              : 'bg-yellow-500/10 border-yellow-500/30 text-yellow-300'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {playerActive ? (
+              <CheckCircle2 className="w-4 h-4 text-green-400 flex-shrink-0" />
+            ) : (
+              <WifiOff className="w-4 h-4 text-yellow-400 flex-shrink-0" />
+            )}
+            <span className="font-semibold">
+              {playerActive
+                ? 'Conectado al PC del sonido (Puedes bloquear tu pantalla)'
+                : 'PC en pausa o sin reproductor abierto'}
+            </span>
+          </div>
+          <Smartphone className="w-4 h-4 opacity-70 flex-shrink-0" />
+        </div>
+
+        {/* Tarjeta: Sonando Ahora en el PC + Controles Remotos */}
+        <div className="card p-4 rounded-3xl bg-gradient-to-br from-beer-950/40 via-dark-50 to-dark-100 border border-beer-500/30 space-y-4">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-beer-400 flex items-center gap-1.5">
+              <MonitorSpeaker className="w-3.5 h-3.5" />
+              <span>Sonando en el Computador</span>
+            </span>
+            <span className="badge-beer text-[10px]">Modo Remoto (Sin Audio)</span>
+          </div>
+
+          {currentTrack?.songs ? (
+            <div className="flex items-center gap-3.5">
+              <div className="w-16 h-16 rounded-2xl overflow-hidden bg-black border border-white/10 flex-shrink-0">
+                {currentTrack.songs.thumbnail_url && (
+                  <img
+                    src={currentTrack.songs.thumbnail_url}
+                    alt={currentTrack.songs.title}
+                    className="w-full h-full object-cover"
+                  />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <h2 className="font-display font-bold text-sm sm:text-base text-white line-clamp-2 leading-snug">
+                  {currentTrack.songs.title}
+                </h2>
+                <p className="text-xs text-gray-400 truncate mt-0.5">
+                  {currentTrack.songs.artist}
+                </p>
+                <span className="inline-block mt-1 text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-beer-300 font-semibold">
+                  {currentTrack.tables?.table_name || 'El Bar'}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="py-4 text-center text-gray-400 text-xs">
+              No hay canción activa reportada por el computador en este momento.
+            </div>
+          )}
+
+          {/* Botones de Control Remoto Directo al PC */}
+          <div className="grid grid-cols-3 gap-2.5 pt-2 border-t border-white/10">
+            <button
+              type="button"
+              onClick={() => sendCommand('toggle_play', playerActive ? 'Pausando en el PC...' : 'Reanudando en el PC...')}
+              className="py-3 px-3 rounded-2xl bg-beer-gradient text-dark-200 font-black text-xs flex flex-col items-center justify-center gap-1 active:scale-95 transition-all shadow-md shadow-beer/25"
+            >
+              {playerActive ? <Pause className="w-5 h-5 fill-current" /> : <Play className="w-5 h-5 fill-current" />}
+              <span>{playerActive ? 'Pausar PC' : 'Reanudar PC'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => sendCommand('skip', 'Saltando canción en el PC...')}
+              className="py-3 px-3 rounded-2xl bg-white/10 hover:bg-white/15 text-white font-bold text-xs flex flex-col items-center justify-center gap-1 active:scale-95 transition-all border border-white/10"
+            >
+              <SkipForward className="w-5 h-5 text-beer-400" />
+              <span>Siguiente</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => sendCommand('toggle_mute', 'Cambiando silencio en el PC...')}
+              className="py-3 px-3 rounded-2xl bg-white/10 hover:bg-white/15 text-white font-bold text-xs flex flex-col items-center justify-center gap-1 active:scale-95 transition-all border border-white/10"
+            >
+              <Volume2 className="w-5 h-5 text-gray-300" />
+              <span>Silenciar</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Próximos Turnos (Manipulables desde el teléfono) */}
+        <div className="card p-4 rounded-3xl bg-dark-50/90 border border-white/10 space-y-3">
+          <div className="flex items-center justify-between pb-2 border-b border-white/10">
+            <h3 className="font-display font-bold text-sm text-white flex items-center gap-2">
+              <Radio className="w-4 h-4 text-beer-400" />
+              <span>Próximos Turnos</span>
+            </h3>
+            <span className="badge-beer text-xs font-bold">{queue.length} en fila</span>
+          </div>
+
+          {queue.length > 0 ? (
+            <div className="space-y-2.5">
+              {queue.map((item, idx) => (
+                <div
+                  key={item.id}
+                  className="flex items-center gap-2.5 p-2.5 rounded-2xl bg-dark-100 border border-white/5"
+                >
+                  <span className="w-6 h-6 rounded-full bg-beer-500/20 text-beer-400 flex items-center justify-center font-bold text-[11px] flex-shrink-0">
+                    {idx + 1}
+                  </span>
+
+                  <div className="w-10 h-10 rounded-xl overflow-hidden bg-black flex-shrink-0">
+                    {item.songs?.thumbnail_url && (
+                      <img
+                        src={item.songs.thumbnail_url}
+                        alt={item.songs.title}
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-white line-clamp-1">
+                      {item.songs?.title}
+                    </p>
+                    <p className="text-[10px] text-gray-400 truncate">
+                      {item.songs?.artist} • {item.tables?.table_name || 'La Barra'}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1 flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleMove(idx, -1)}
+                      disabled={idx === 0}
+                      className="p-1.5 rounded-lg bg-white/5 text-gray-300 disabled:opacity-25 active:scale-95"
+                      title="Subir turno"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMove(idx, 1)}
+                      disabled={idx === queue.length - 1}
+                      className="p-1.5 rounded-lg bg-white/5 text-gray-300 disabled:opacity-25 active:scale-95"
+                      title="Bajar turno"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemove(item.id, item.songs?.title)}
+                      className="p-1.5 rounded-lg bg-red-500/15 text-red-400 active:scale-95"
+                      title="Eliminar"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-center py-6 text-xs text-gray-500">
+              No hay canciones en espera. El computador reproduce música ambiental automáticamente.
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Botón Flotante Inferior: Buscar Música para el PC */}
+      <div className="fixed bottom-4 inset-x-4 max-w-lg mx-auto z-40">
+        <button
+          type="button"
+          onClick={() => setIsSearchOpen(true)}
+          className="w-full btn-primary py-3.5 px-5 flex items-center justify-center gap-2 shadow-beer-lg text-sm"
+        >
+          <Search className="w-4 h-4" />
+          <span>Buscar Música y Enviar al PC</span>
+        </button>
+      </div>
+
+      {/* Modal de Búsqueda Móvil */}
+      {isSearchOpen && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-dark-100 border-t sm:border border-beer-500/40 rounded-t-3xl sm:rounded-3xl w-full max-w-lg h-[85vh] flex flex-col overflow-hidden">
+            <div className="p-4 border-b border-white/10 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-beer-400 font-bold text-sm">
+                <Search className="w-4 h-4" />
+                <span>Enviar Música al PC ({businessName})</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSearchOpen(false)}
+                className="p-1.5 rounded-full hover:bg-white/10 text-gray-400"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3 border-b border-white/10 bg-dark-50">
+              <div className="relative">
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-beer-500" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Buscar canción o artista..."
+                  className="input-field pl-10 py-3 text-sm"
+                  autoFocus
+                />
+                {isSearching && (
+                  <Loader2 className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-beer-500 animate-spin" />
+                )}
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3 space-y-2">
+              {searchResults.length > 0 ? (
+                searchResults.map((song) => (
+                  <div
+                    key={song.provider_song_id}
+                    className="flex items-center gap-2.5 p-2.5 rounded-2xl bg-dark-50 border border-white/5"
+                  >
+                    <img
+                      src={song.thumbnail_url}
+                      alt={song.title}
+                      className="w-11 h-11 rounded-xl object-cover bg-black flex-shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-white line-clamp-1">{song.title}</p>
+                      <p className="text-[11px] text-gray-400 truncate">
+                        {song.artist} • {formatDuration(song.duration)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                      <button
+                        type="button"
+                        disabled={Boolean(busySongId)}
+                        onClick={() => handlePlayNow(song)}
+                        className="px-2.5 py-2 rounded-xl bg-beer-gradient text-dark-200 text-[11px] font-bold flex items-center gap-1 disabled:opacity-50"
+                      >
+                        <Zap className="w-3 h-3 fill-current" />
+                        <span>Ya</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busySongId)}
+                        onClick={() => handleAddToQueue(song)}
+                        className="px-2.5 py-2 rounded-xl bg-white/10 text-white text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Fila</span>
+                      </button>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <p className="text-center py-10 text-xs text-gray-500">
+                  {searchQuery
+                    ? isSearching
+                      ? 'Buscando canciones...'
+                      : 'Sin resultados.'
+                    : 'Escribe una canción para enviarla al computador del sonido.'}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

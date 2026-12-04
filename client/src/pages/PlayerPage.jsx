@@ -492,6 +492,45 @@ export default function PlayerPage() {
     }
   }, [businessSlug, isPlaying, currentTrack?.id, currentTrack?.songs?.provider_song_id])
 
+  // 5c. Escuchar comandos en vivo desde el Control Remoto Móvil (/remote/:businessSlug)
+  // Permite que el dueño pause, salte, silencie o ponga canciones desde su celular sin reproducir audio en el teléfono
+  const remoteControlActionsRef = useRef({})
+  useEffect(() => {
+    remoteControlActionsRef.current = {
+      togglePlay,
+      handleSkip,
+      toggleMute,
+      fetchQueue,
+    }
+  })
+
+  useEffect(() => {
+    const remoteChannel = supabase
+      .channel(`remote-control-${businessSlug}`)
+      .on('broadcast', { event: 'remote_command' }, ({ payload }) => {
+        const action = payload?.action
+        if (!action) return
+
+        if (action === 'toggle_play') {
+          remoteControlActionsRef.current.togglePlay?.()
+          toast('Control Remoto: Play / Pausa', { id: 'remote-cmd', duration: 2000 })
+        } else if (action === 'skip') {
+          remoteControlActionsRef.current.handleSkip?.()
+          toast('Control Remoto: Siguiente canción', { id: 'remote-cmd', duration: 2000 })
+        } else if (action === 'toggle_mute') {
+          remoteControlActionsRef.current.toggleMute?.()
+          toast('Control Remoto: Silenciar / Sonido', { id: 'remote-cmd', duration: 2000 })
+        } else if (action === 'sync_queue') {
+          remoteControlActionsRef.current.fetchQueue?.()
+        }
+      })
+      .subscribe()
+
+    return () => {
+      supabase.removeChannel(remoteChannel)
+    }
+  }, [businessSlug])
+
   // Buscar y reproducir automáticamente una versión alternativa (audio / letra / en vivo)
   // si el video original tiene restricciones de derechos de autor (LatinAutor/UMPG/Error 150/101)
   const tryPlayAlternative = async (blockedTrack) => {

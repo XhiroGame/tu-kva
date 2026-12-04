@@ -4,7 +4,7 @@ import {
   QrCode, Trash2, Plus, Download, ExternalLink, 
   LogOut, RefreshCw, Utensils, MonitorSpeaker,
   BarChart3, History, Trophy, Clock, ShieldCheck,
-  Palette, Upload, Sparkles
+  Palette, Upload, Sparkles, Smartphone
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
@@ -49,6 +49,7 @@ export default function AdminDashboardPage() {
     secondaryColor: currentBranding.secondaryColor || '#f97316',
     maxSongsPerWindow: currentBranding.maxSongsPerWindow || 2,
     windowMinutes: currentBranding.windowMinutes || 10,
+    rateLimitMode: currentBranding.rateLimitMode || 'table_and_device',
     planTier: currentBranding.planTier || 'basico',
     planLabel: currentBranding.planLabel || 'Plan Básico',
     maxTables: currentBranding.maxTables || 10,
@@ -88,6 +89,7 @@ export default function AdminDashboardPage() {
           secondaryColor: b.secondaryColor || '#f97316',
           maxSongsPerWindow: b.maxSongsPerWindow || 2,
           windowMinutes: b.windowMinutes || 10,
+          rateLimitMode: b.rateLimitMode || 'table_and_device',
           planTier: b.planTier || 'basico',
           planLabel: b.planLabel || 'Plan Básico',
           maxTables: b.maxTables || 10,
@@ -319,7 +321,17 @@ export default function AdminDashboardPage() {
           </div>
 
           {/* Acciones de Cabecera */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            {/* Botón Control Remoto Móvil (Sin audio — para el teléfono del dueño) */}
+            <Link
+              to={`/remote/${businessSlug}`}
+              className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-200 border border-white/10 text-xs font-bold transition-all"
+              title="Controla la música desde tu celular sin interferir con el computador"
+            >
+              <Smartphone className="w-4 h-4 text-beer-400" />
+              <span>Control Remoto</span>
+            </Link>
+
             {/* Botón para abrir el Reproductor Central en una pestaña nueva */}
             <Link
               to={`/player/${businessSlug}`}
@@ -328,7 +340,7 @@ export default function AdminDashboardPage() {
               title={`Abrir la pantalla de sonido de ${businessName}`}
             >
               <MonitorSpeaker className="w-4 h-4" />
-              <span>Abrir Reproductor ({businessName})</span>
+              <span>Reproductor PC</span>
               <ExternalLink className="w-3.5 h-3.5 opacity-60 ml-0.5" />
             </Link>
 
@@ -393,15 +405,24 @@ export default function AdminDashboardPage() {
             )}
           </div>
 
-          <Link
-            to={`/player/${businessSlug}`}
-            target="_blank"
-            className="w-full py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 bg-beer-500/15 border border-beer-500/30 text-beer-400 active:scale-98 transition-all"
-          >
-            <MonitorSpeaker className="w-4 h-4" />
-            <span>Abrir Reproductor ({businessName})</span>
-            <ExternalLink className="w-3.5 h-3.5 opacity-60" />
-          </Link>
+          <div className="grid grid-cols-2 gap-2">
+            <Link
+              to={`/remote/${businessSlug}`}
+              className="w-full py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 bg-white/10 border border-white/15 text-white active:scale-98 transition-all"
+            >
+              <Smartphone className="w-4 h-4 text-beer-400" />
+              <span>Control Remoto</span>
+            </Link>
+
+            <Link
+              to={`/player/${businessSlug}`}
+              target="_blank"
+              className="w-full py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 bg-beer-500/15 border border-beer-500/30 text-beer-400 active:scale-98 transition-all"
+            >
+              <MonitorSpeaker className="w-4 h-4" />
+              <span>Reproductor PC</span>
+            </Link>
+          </div>
         </div>
 
         {/* Contenido Principal */}
@@ -917,6 +938,26 @@ export default function AdminDashboardPage() {
                           className="input-field text-sm py-2"
                         />
                       </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-gray-400 mb-1">
+                        Modo de Control Antimonopolio
+                      </label>
+                      <select
+                        value={brandingForm.rateLimitMode}
+                        onChange={(e) =>
+                          setBrandingForm((prev) => ({ ...prev, rateLimitMode: e.target.value }))
+                        }
+                        className="input-field text-sm py-2"
+                      >
+                        <option value="table_and_device" className="bg-dark-100 text-white">
+                          Por Mesa QR y Teléfono (un QR por mesa)
+                        </option>
+                        <option value="device_only" className="bg-dark-100 text-white">
+                          Solo por Teléfono (ideal para pocos QRs grandes compartidos)
+                        </option>
+                      </select>
                     </div>
                   </div>
 

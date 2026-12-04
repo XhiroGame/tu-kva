@@ -310,6 +310,7 @@ router.post('/super/businesses', async (req, res) => {
       secondaryColor,
       maxSongsPerWindow,
       windowMinutes,
+      rateLimitMode,
       planTier,
     } = req.body || {}
     const branding = await saveBusinessBranding(newBusiness.id, {
@@ -320,6 +321,7 @@ router.post('/super/businesses', async (req, res) => {
       secondaryColor: secondaryColor || '#f97316',
       maxSongsPerWindow: maxSongsPerWindow ?? 2,
       windowMinutes: windowMinutes ?? 10,
+      rateLimitMode: rateLimitMode || 'table_and_device',
       planTier: planTier || 'basico',
     })
 
@@ -468,7 +470,7 @@ router.put('/:businessSlug/branding', async (req, res) => {
       return res.status(404).json({ success: false, message: 'Establecimiento no encontrado' })
     }
 
-    const { name, subtitle, logoUrl, primaryColor, secondaryColor, maxSongsPerWindow, windowMinutes, planTier } = req.body || {}
+    const { name, subtitle, logoUrl, primaryColor, secondaryColor, maxSongsPerWindow, windowMinutes, rateLimitMode, planTier } = req.body || {}
     const updatedBranding = await saveBusinessBranding(business.id, {
       name: name || business.name,
       subtitle,
@@ -477,6 +479,7 @@ router.put('/:businessSlug/branding', async (req, res) => {
       secondaryColor,
       maxSongsPerWindow,
       windowMinutes,
+      rateLimitMode,
       planTier,
     })
 
