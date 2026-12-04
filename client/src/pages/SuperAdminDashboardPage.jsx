@@ -24,6 +24,7 @@ import {
   Clock,
   Copy,
   Smartphone,
+  Trash2,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
@@ -33,6 +34,7 @@ import {
   createSuperAdminBusiness,
   toggleBusinessStatus,
   updateBusinessPlan,
+  deleteSuperAdminBusiness,
 } from '@/lib/api'
 import { BRAND_COLOR_PRESETS, applyBusinessTheme } from '@/lib/theme'
 
@@ -190,6 +192,24 @@ export default function SuperAdminDashboardPage() {
       }
     } catch (error) {
       toast.error(error.message || 'Error al cambiar el plan del negocio')
+    }
+  }
+
+  // Eliminar completamente un negocio cliente (incluye sus mesas, branding y cuenta admin)
+  const handleDeleteBusiness = async (biz) => {
+    const confirmed = window.confirm(
+      `¿Estás seguro de eliminar permanentemente "${biz.name}" (/${biz.slug})?\n\nEsto borrará sus mesas QR, historial y liberará el correo de su administrador para poder volver a crearlo.`
+    )
+    if (!confirmed) return
+
+    try {
+      const res = await deleteSuperAdminBusiness(biz.id)
+      if (res?.success) {
+        toast.success(res.message || `Negocio "${biz.name}" eliminado`)
+        setAllBusinesses((prev) => prev.filter((b) => b.id !== biz.id))
+      }
+    } catch (error) {
+      toast.error(error.message || 'No se pudo eliminar el negocio')
     }
   }
 
@@ -1030,6 +1050,18 @@ export default function SuperAdminDashboardPage() {
                       <Power className="w-3.5 h-3.5" />
                       <span>{biz.isActive ? 'Pausar' : 'Activar'}</span>
                     </button>
+
+                    {biz.slug !== 'tu-kva' && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteBusiness(biz)}
+                        className="py-2 px-3 rounded-xl text-xs font-bold flex items-center gap-1 border bg-red-600/15 hover:bg-red-600/30 text-red-300 border-red-500/40 transition-all"
+                        title={`Eliminar permanentemente ${biz.name}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Eliminar</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}

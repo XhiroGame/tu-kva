@@ -389,6 +389,79 @@ router.patch('/super/businesses/:businessId/plan', async (req, res) => {
 })
 
 /**
+ * DELETE /api/admin/super/businesses/:businessId
+ * Elimina completamente un negocio cliente (sus mesas, cola, branding y usuario admin en Supabase Auth)
+ * para poder recrearlo limpio o darlo de baja definitivamente.
+ */
+router.delete('/super/businesses/:businessId', async (req, res) => {
+  try {
+    const isSuper = await checkIsSuperAdmin(req.user)
+    if (!isSuper) {
+      return res.status(403).json({
+        success: false,
+        message: 'Acceso restringido a CJ Systems SuperAdmin',
+      })
+    }
+
+    const { businessId } = req.params
+
+    // 1. Verificar que el negocio exista
+    const { data: biz } = await supabaseAdmin
+      .from('businesses')
+      .select('id, name, slug')
+      .eq('id', businessId)
+      .maybeSingle()
+
+    if (!biz) {
+      return res.status(404).json({ success: false, message: 'Negocio no encontrado' })
+    }
+
+    // 2. Buscar los usuarios admin del cliente (excluyendo superadmins) para eliminarlos de Supabase Auth
+    // y así liberar su correo por si se quiere recrear el negocio con el mismo email
+    const { data: bizUsers } = await supabaseAdmin
+      .from('users')
+      .select('id, email, role')
+      .eq('business_id', businessId)
+
+    for (const u of bizUsers || []) {
+      if (u.role === 'superadmin') continue
+      if (req.user?.id && u.id === req.user.id) continue
+      try {
+        await supabaseAdmin.auth.admin.deleteUser(u.id)
+      } catch (authDelErr) {
+        console.warn('[Delete Business Auth User Warning]', authDelErr.message)
+      }
+    }
+
+    // 3. Eliminar configuración de branding asociada
+    await supabaseAdmin
+      .from('songs')
+      .delete()
+      .eq('provider', 'cj_branding')
+      .eq('provider_song_id', String(businessId))
+
+    // 4. Eliminar el negocio (las tablas tables, playlist_queue y users se borran en cascada)
+    const { error: delErr } = await supabaseAdmin
+      .from('businesses')
+      .delete()
+      .eq('id', businessId)
+
+    if (delErr) throw delErr
+
+    return res.json({
+      success: true,
+      message: `Negocio "${biz.name}" eliminado correctamente`,
+    })
+  } catch (error) {
+    console.error('[SuperAdmin Delete Business Error]', error)
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Error al eliminar el negocio',
+    })
+  }
+})
+
+/**
  * PATCH /api/admin/super/businesses/:businessId/toggle-status
  * Activa o suspende todas las mesas de un negocio (útil para control de suscripción mensual)
  */

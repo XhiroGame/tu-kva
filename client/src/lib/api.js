@@ -314,6 +314,15 @@ export const updateBusinessPlan = (businessId, planTier) =>
   })
 
 /**
+ * Delete a client business completely (SuperAdmin only).
+ * @param {string} businessId
+ */
+export const deleteSuperAdminBusiness = (businessId) =>
+  apiFetch(`/admin/super/businesses/${businessId}`, {
+    method: 'DELETE',
+  })
+
+/**
  * Activate or pause all tables of a client business (subscription control).
  * @param {string} businessId
  * @param {boolean} active
