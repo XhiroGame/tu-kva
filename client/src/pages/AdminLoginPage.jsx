@@ -1,27 +1,55 @@
-import { useState } from 'react'
-import { Navigate, useLocation } from 'react-router-dom'
+import { useState, useEffect } from 'react'
+import { Navigate, useLocation, useParams } from 'react-router-dom'
 import { supabase } from '@/lib/supabase'
 import { useApp } from '@/context/AppContext'
+import { getPublicBusinessInfo } from '@/lib/api'
+import { applyBusinessTheme } from '@/lib/theme'
 import Logo from '@/components/ui/Logo'
 import { Mail, Lock, Loader2, Eye, EyeOff } from 'lucide-react'
 import toast from 'react-hot-toast'
 
 /**
  * Admin Login Page
- * Route: /admin/login
- *
- * Uses Supabase Auth email+password.
- * On success → redirects to /admin/dashboard (or the original URL).
+ * Routes:
+ *   /admin/login          → Login genérico CJ Systems
+ *   /:businessSlug/login  → Login exclusivo y personalizado con marca, logo y colores del negocio
  */
 function AdminLoginPage() {
   const { isAuthenticated } = useApp()
+  const { businessSlug } = useParams()
   const location = useLocation()
   const from = location.state?.from?.pathname || '/admin/dashboard'
 
-  const [email, setEmail]           = useState('')
-  const [password, setPassword]     = useState('')
+  const [email, setEmail]               = useState('')
+  const [password, setPassword]         = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [isLoading, setIsLoading]   = useState(false)
+  const [isLoading, setIsLoading]       = useState(false)
+  const [brandInfo, setBrandInfo]       = useState(null)
+
+  useEffect(() => {
+    if (!businessSlug) {
+      setBrandInfo(null)
+      applyBusinessTheme({ primaryColor: '#f59e0b', secondaryColor: '#f97316' })
+      return
+    }
+
+    let mounted = true
+    getPublicBusinessInfo(businessSlug)
+      .then((res) => {
+        if (!mounted || !res?.success || !res.data) return
+        setBrandInfo(res.data)
+        if (res.data.branding) {
+          applyBusinessTheme(res.data.branding)
+        }
+      })
+      .catch(() => {
+        if (mounted) setBrandInfo(null)
+      })
+
+    return () => {
+      mounted = false
+    }
+  }, [businessSlug])
 
   // Already logged in → redirect
   if (isAuthenticated) {
@@ -40,7 +68,7 @@ function AdminLoginPage() {
     try {
       const { error } = await supabase.auth.signInWithPassword({ email, password })
       if (error) throw error
-      toast.success('¡Bienvenido al panel!')
+      toast.success(`¡Bienvenido al panel${brandInfo?.name ? ` de ${brandInfo.name}` : ''}!`)
     } catch (error) {
       toast.error(
         error.message === 'Invalid login credentials'
@@ -58,15 +86,20 @@ function AdminLoginPage() {
       <div className="absolute inset-0 bg-gradient-radial from-beer-500/5 via-transparent to-transparent pointer-events-none" />
 
       <div className="w-full max-w-sm relative">
-        {/* Logo */}
+        {/* Logo dinámico del negocio si entró por /:businessSlug/login, o CJ Systems si entró por /admin/login */}
         <div className="text-center mb-10">
-          <Logo size="lg" businessName="CJ SYSTEMS" subtitle="Plataforma Musical para Bares" />
+          <Logo
+            size="lg"
+            businessName={brandInfo?.name || 'CJ SYSTEMS'}
+            subtitle={brandInfo?.branding?.subtitle || 'Plataforma Musical para Bares'}
+            logoUrl={brandInfo?.branding?.logoUrl || ''}
+          />
         </div>
 
         {/* Login card */}
         <div className="card p-6 shadow-beer">
           <h2 className="text-xl font-display font-bold text-white mb-1">
-            Acceso a Establecimientos
+            {brandInfo?.name ? `Panel de ${brandInfo.name}` : 'Acceso a Establecimientos'}
           </h2>
           <p className="text-gray-400 text-sm mb-6">
             Ingresa con la cuenta de administrador de tu negocio

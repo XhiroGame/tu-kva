@@ -218,6 +218,32 @@ export async function createTable(req, res) {
 }
 
 /**
+ * GET /api/tables/business/:businessSlug/public
+ * Devuelve el nombre y branding (logo, subtítulo, colores) de un negocio para su pantalla exclusiva de login /:businessSlug/login
+ */
+export async function getPublicBusinessInfo(req, res) {
+  try {
+    const business = await resolveBusinessBySlug(req.params.businessSlug)
+    if (!business) {
+      return res.status(404).json({ success: false, message: 'Establecimiento no encontrado' })
+    }
+    const branding = await getBusinessBranding(business.id)
+    return res.json({
+      success: true,
+      data: {
+        id: business.id,
+        name: business.name,
+        slug: business.slug,
+        branding,
+      },
+    })
+  } catch (error) {
+    console.error('[Get Public Business Info Error]', error)
+    return res.status(500).json({ success: false, message: 'Error al consultar negocio' })
+  }
+}
+
+/**
  * GET /api/tables/validate/:qrToken
  * Valida un token de QR y devuelve el nombre real de la mesa y del negocio
  */

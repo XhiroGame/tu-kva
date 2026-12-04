@@ -22,6 +22,8 @@ import {
   Image as ImageIcon,
   Sparkles,
   Clock,
+  Copy,
+  Smartphone,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
@@ -188,6 +190,16 @@ export default function SuperAdminDashboardPage() {
       }
     } catch (error) {
       toast.error(error.message || 'Error al cambiar el plan del negocio')
+    }
+  }
+
+  // Copiar link exclusivo de un negocio al portapapeles
+  const copyBusinessLink = async (url, label) => {
+    try {
+      await navigator.clipboard.writeText(url)
+      toast.success(`${label} copiado al portapapeles`)
+    } catch {
+      toast.error('No se pudo copiar el enlace')
     }
   }
 
@@ -936,6 +948,55 @@ export default function SuperAdminDashboardPage() {
                           ? biz.admins.map((a) => a.email).join(', ')
                           : 'Sin cuenta cliente asignada'}
                       </p>
+
+                      {/* Enlaces exclusivos del negocio (100% independientes de otros clientes) */}
+                      {(() => {
+                        const baseOrigin =
+                          typeof window !== 'undefined'
+                            ? window.location.origin
+                            : 'https://cj-systems.vercel.app'
+                        const loginLink = `${baseOrigin}/${biz.slug}/login`
+                        const remoteLink = `${baseOrigin}/remote/${biz.slug}`
+                        const playerLink = `${baseOrigin}/player/${biz.slug}`
+                        return (
+                          <div className="pt-2 mt-2 border-t border-white/10 space-y-1.5">
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                              Links Exclusivos de {biz.name}
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => copyBusinessLink(loginLink, `Link de Login de ${biz.name}`)}
+                                className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-semibold text-gray-200 flex items-center gap-1.5"
+                                title={loginLink}
+                              >
+                                <Copy className="w-3 h-3 text-beer-400" />
+                                <span>Login (/{biz.slug}/login)</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => copyBusinessLink(remoteLink, `Control Remoto de ${biz.name}`)}
+                                className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-semibold text-gray-200 flex items-center gap-1.5"
+                                title={remoteLink}
+                              >
+                                <Smartphone className="w-3 h-3 text-beer-400" />
+                                <span>Control Remoto</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => copyBusinessLink(playerLink, `Reproductor PC de ${biz.name}`)}
+                                className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-semibold text-gray-200 flex items-center gap-1.5"
+                                title={playerLink}
+                              >
+                                <MonitorSpeaker className="w-3 h-3 text-beer-400" />
+                                <span>Player PC</span>
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      })()}
                     </div>
                   </div>
 

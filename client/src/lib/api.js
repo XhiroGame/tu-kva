@@ -202,6 +202,13 @@ export const getTables = (businessSlug) =>
   apiFetch(`/tables/${businessSlug}`)
 
 /**
+ * Get public business info & branding for branded client login (/:businessSlug/login).
+ * @param {string} businessSlug
+ */
+export const getPublicBusinessInfo = (businessSlug) =>
+  apiFetch(`/tables/business/${encodeURIComponent(businessSlug)}/public`)
+
+/**
  * Validate a QR token and return table info.
  * @param {string} qrToken
  */

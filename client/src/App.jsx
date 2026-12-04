@@ -88,8 +88,9 @@ function App() {
             }
           />
 
-          {/* Admin authentication (Clientes) */}
+          {/* Admin authentication (Clientes — genérico y exclusivo por negocio /:businessSlug/login) */}
           <Route path="/admin/login" element={<AdminLoginPage />} />
+          <Route path="/:businessSlug/login" element={<AdminLoginPage />} />
 
           {/* Protected admin routes (Panel limpio del establecimiento cliente) */}
           <Route
