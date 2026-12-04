@@ -39,14 +39,18 @@
 
   html {
     scroll-behavior: smooth;
-    /* Prevent font size inflation on mobile */
+    /* Prevent font size inflation and horizontal overflow on mobile */
     -webkit-text-size-adjust: 100%;
+    overflow-x: hidden;
+    max-width: 100%;
   }
 
   body {
     @apply bg-dark-200 text-white font-sans;
     min-height: 100dvh;
     overscroll-behavior: none;
+    overflow-x: hidden;
+    max-width: 100%;
   }
 
   /* Custom scrollbar */

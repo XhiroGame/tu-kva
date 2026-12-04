@@ -1120,32 +1120,32 @@ export default function PlayerPage() {
 
       {/* MODAL DEL BUSCADOR PARA EL PERSONAL DEL BAR / DJ */}
       {isSearchOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-dark-100 border border-beer-500/40 rounded-3xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden shadow-2xl shadow-beer/20 animate-scale-up">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-hidden">
+          <div className="bg-dark-100 border border-beer-500/40 rounded-3xl w-full max-w-2xl max-h-[86dvh] flex flex-col overflow-hidden shadow-2xl shadow-beer/20 animate-scale-up">
             {/* Cabecera del Modal */}
-            <div className="p-4 border-b border-white/10 flex items-center justify-between">
-              <div className="flex items-center gap-2 text-beer-400 font-bold">
-                <Search className="w-5 h-5" />
-                <span className="text-base font-display">Buscador Oficial del Bar ({businessName})</span>
+            <div className="p-4 border-b border-white/10 flex items-center justify-between gap-2 flex-shrink-0">
+              <div className="flex items-center gap-2 text-beer-400 font-bold min-w-0">
+                <Search className="w-5 h-5 flex-shrink-0" />
+                <span className="text-base font-display truncate">Buscador Oficial del Bar ({businessName})</span>
               </div>
               <button
                 onClick={() => setIsSearchOpen(false)}
-                className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white"
+                className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white flex-shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {/* Input de Búsqueda */}
-            <div className="p-4 border-b border-white/10 bg-dark-50">
-              <div className="relative">
+            <div className="p-4 border-b border-white/10 bg-dark-50 flex-shrink-0">
+              <div className="relative w-full">
                 <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-beer-500" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Buscar cualquier canción, artista o género para el bar..."
-                  className="input-field pl-11 py-3.5 text-base"
+                  className="input-field pl-11 pr-11 py-3.5 text-base w-full min-w-0"
                   autoFocus
                 />
                 {isSearching && (
@@ -1155,25 +1155,25 @@ export default function PlayerPage() {
             </div>
 
             {/* Resultados de Búsqueda */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+            <div className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-4 space-y-2.5">
               {searchResults.length > 0 ? (
                 searchResults.map((song) => (
                   <div
                     key={song.provider_song_id}
-                    className="flex items-center justify-between p-3 gap-3 bg-dark-50 border border-white/5 hover:border-beer-500/30 rounded-2xl transition-all"
+                    className="flex items-center justify-between p-2.5 sm:p-3 gap-2.5 sm:gap-3 bg-dark-50 border border-white/5 hover:border-beer-500/30 rounded-2xl transition-all w-full max-w-full overflow-hidden"
                   >
-                    <div className="w-12 h-12 rounded-xl overflow-hidden bg-black flex-shrink-0">
+                    <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl overflow-hidden bg-black flex-shrink-0">
                       <img
                         src={song.thumbnail_url}
                         alt="Mini"
                         className="w-full h-full object-cover"
                       />
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <h4 className="font-semibold text-sm text-white line-clamp-1">
+                    <div className="flex-1 min-w-0 overflow-hidden">
+                      <h4 className="font-semibold text-xs sm:text-sm text-white line-clamp-1 break-words">
                         {song.title}
                       </h4>
-                      <p className="text-xs text-gray-400 truncate">
+                      <p className="text-[11px] sm:text-xs text-gray-400 truncate">
                         {song.artist} • {formatDuration(song.duration)}
                       </p>
                     </div>

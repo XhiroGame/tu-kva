@@ -48,7 +48,7 @@ export default function SearchBar({
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
-          className="w-full pl-10 sm:pl-11 pr-11 py-2.5 sm:py-3 bg-dark-50/90 border border-dark-border focus:border-beer-500/80 rounded-2xl text-white placeholder-gray-500 text-sm sm:text-base focus:outline-none focus:ring-2 focus:ring-beer-500/20 transition-all shadow-inner"
+          className="w-full min-w-0 pl-10 sm:pl-11 pr-11 py-2.5 sm:py-3 bg-dark-50/90 border border-dark-border focus:border-beer-500/80 rounded-2xl text-white placeholder-gray-500 text-base focus:outline-none focus:ring-2 focus:ring-beer-500/20 transition-all shadow-inner"
           autoComplete="off"
           autoCorrect="off"
           autoCapitalize="none"

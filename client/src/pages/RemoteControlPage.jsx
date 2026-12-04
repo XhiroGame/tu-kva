@@ -529,33 +529,33 @@ export default function RemoteControlPage() {
         </button>
       </div>
 
-      {/* Modal de Búsqueda Móvil */}
+      {/* Modal de Búsqueda Móvil — usa dvh y text-base para no correrse al abrir el teclado */}
       {isSearchOpen && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-dark-100 border-t sm:border border-beer-500/40 rounded-t-3xl sm:rounded-3xl w-full max-w-lg h-[85vh] flex flex-col overflow-hidden">
-            <div className="p-4 border-b border-white/10 flex items-center justify-between">
-              <div className="flex items-center gap-2 text-beer-400 font-bold text-sm">
-                <Search className="w-4 h-4" />
-                <span>Enviar Música al PC ({businessName})</span>
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-hidden">
+          <div className="bg-dark-100 border-t sm:border border-beer-500/40 rounded-t-3xl sm:rounded-3xl w-full max-w-lg max-h-[88dvh] h-[88dvh] sm:h-[82dvh] flex flex-col overflow-hidden">
+            <div className="p-4 border-b border-white/10 flex items-center justify-between gap-2 flex-shrink-0">
+              <div className="flex items-center gap-2 text-beer-400 font-bold text-sm min-w-0">
+                <Search className="w-4 h-4 flex-shrink-0" />
+                <span className="truncate">Enviar Música al PC ({businessName})</span>
               </div>
               <button
                 type="button"
                 onClick={() => setIsSearchOpen(false)}
-                className="p-1.5 rounded-full hover:bg-white/10 text-gray-400"
+                className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 flex-shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-3 border-b border-white/10 bg-dark-50">
-              <div className="relative">
+            <div className="p-3 border-b border-white/10 bg-dark-50 flex-shrink-0">
+              <div className="relative w-full">
                 <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-beer-500" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Buscar canción o artista..."
-                  className="input-field pl-10 py-3 text-sm"
+                  className="input-field pl-10 pr-10 py-3 text-base w-full min-w-0"
                   autoFocus
                 />
                 {isSearching && (
@@ -564,20 +564,20 @@ export default function RemoteControlPage() {
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-3 space-y-2">
+            <div className="flex-1 overflow-y-auto overflow-x-hidden p-3 space-y-2">
               {searchResults.length > 0 ? (
                 searchResults.map((song) => (
                   <div
                     key={song.provider_song_id}
-                    className="flex items-center gap-2.5 p-2.5 rounded-2xl bg-dark-50 border border-white/5"
+                    className="flex items-center gap-2.5 p-2.5 rounded-2xl bg-dark-50 border border-white/5 w-full max-w-full overflow-hidden"
                   >
                     <img
                       src={song.thumbnail_url}
                       alt={song.title}
                       className="w-11 h-11 rounded-xl object-cover bg-black flex-shrink-0"
                     />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-semibold text-white line-clamp-1">{song.title}</p>
+                    <div className="min-w-0 flex-1 overflow-hidden">
+                      <p className="text-xs font-semibold text-white line-clamp-1 break-words">{song.title}</p>
                       <p className="text-[11px] text-gray-400 truncate">
                         {song.artist} • {formatDuration(song.duration)}
                       </p>
