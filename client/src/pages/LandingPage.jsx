@@ -26,7 +26,7 @@ export default function LandingPage() {
   const whatsappUrl = `https://wa.me/573118715006?text=${whatsappMessage}`
 
   return (
-    <div className="min-h-screen bg-dark-950 text-white font-sans selection:bg-beer-500 selection:text-dark-200 overflow-x-hidden">
+    <div className="min-h-[100dvh] bg-dark-950 text-white font-sans selection:bg-beer-500 selection:text-dark-200 overflow-x-clip">
       {/* Navegación Superior */}
       <header className="sticky top-0 z-50 bg-dark-950/85 backdrop-blur-md border-b border-white/10">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between">

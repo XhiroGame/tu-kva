@@ -1155,7 +1155,7 @@ export default function PlayerPage() {
             </div>
 
             {/* Resultados de Búsqueda */}
-            <div className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-4 space-y-2.5">
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y p-3 sm:p-4 space-y-2.5">
               {searchResults.length > 0 ? (
                 searchResults.map((song) => (
                   <div

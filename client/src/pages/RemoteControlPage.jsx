@@ -262,7 +262,7 @@ export default function RemoteControlPage() {
   }
 
   return (
-    <div className="min-h-screen bg-dark-950 text-white font-sans flex flex-col justify-between pb-24">
+    <div className="min-h-[100dvh] bg-dark-950 text-white font-sans flex flex-col justify-between pb-28 overflow-x-clip">
       <div className="w-full max-w-lg mx-auto px-4 pt-4 space-y-4">
         {/* Cabecera Móvil */}
         <header className="flex items-center justify-between border-b border-white/10 pb-3">
@@ -422,7 +422,7 @@ export default function RemoteControlPage() {
                 step="5"
                 value={volume}
                 onChange={(e) => handleVolumeChange(e.target.value, false)}
-                className="flex-1 h-2 rounded-lg appearance-none cursor-pointer bg-white/15 accent-amber-500"
+                className="flex-1 h-2 rounded-lg appearance-none cursor-pointer bg-white/15 accent-amber-500 touch-pan-x"
                 aria-label="Volumen de la música en el computador"
               />
 
@@ -564,7 +564,7 @@ export default function RemoteControlPage() {
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto overflow-x-hidden p-3 space-y-2">
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y p-3 space-y-2">
               {searchResults.length > 0 ? (
                 searchResults.map((song) => (
                   <div

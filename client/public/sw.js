@@ -1,5 +1,5 @@
 // Service Worker mínimo requerido para habilitar instalación PWA (Android Chrome / Edge / Desktop)
-const CACHE_NAME = 'cj-systems-pwa-v1'
+const CACHE_NAME = 'cj-systems-pwa-v2'
 
 self.addEventListener('install', () => {
   self.skipWaiting()

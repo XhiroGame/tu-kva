@@ -440,7 +440,7 @@ export default function ClientPage() {
   }
 
   return (
-    <div className="min-h-screen bg-dark-200 text-white flex flex-col justify-between selection:bg-beer-500 selection:text-black w-full overflow-x-hidden">
+    <div className="min-h-[100dvh] bg-dark-200 text-white flex flex-col justify-between selection:bg-beer-500 selection:text-black w-full overflow-x-clip">
       <div className="w-full max-w-lg mx-auto px-3.5 py-2.5 pb-24 sm:py-5 sm:px-4">
         {/* Cabecera compacta de la mesa con marca personalizada del negocio */}
         <ClientHeader
