@@ -60,20 +60,31 @@ export async function reportBlockedSong(req, res) {
       searchMemoryCache.set(key, { ...entry, data: filtered })
     }
 
-    // Persistir en Supabase con upsert para que sobreviva reinicios incluso si el video aún no estaba cacheado
-    await supabaseAdmin
+    // Persistir en Supabase sin sobrescribir title/artist si la canción ya existe en el historial
+    const { data: existingSong } = await supabaseAdmin
       .from('songs')
-      .upsert(
-        {
+      .select('id')
+      .eq('provider', 'youtube')
+      .eq('provider_song_id', idStr)
+      .maybeSingle()
+
+    if (existingSong?.id) {
+      await supabaseAdmin
+        .from('songs')
+        .update({ stream_url: 'BLOCKED_EMBED', duration: 0 })
+        .eq('id', existingSong.id)
+    } else {
+      await supabaseAdmin
+        .from('songs')
+        .insert({
           provider: 'youtube',
           provider_song_id: idStr,
           title: 'Video restringido por derechos',
           artist: 'Bloqueado',
           duration: 0,
           stream_url: 'BLOCKED_EMBED',
-        },
-        { onConflict: 'provider,provider_song_id' }
-      )
+        })
+    }
 
     console.log(`[Blocked Song] Video ${idStr} añadido a lista negra (código ${errorCode || 'N/A'})`)
     return res.json({ success: true, blockedId: idStr })
