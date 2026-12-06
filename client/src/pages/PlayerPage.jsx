@@ -3,7 +3,8 @@ import { useParams, Link } from 'react-router-dom'
 import { 
   Play, Pause, SkipForward, Volume2, VolumeX, 
   MonitorSpeaker, Users, Disc3, Radio, RefreshCw,
-  Search, Plus, Zap, X, Loader2, LayoutDashboard, Trash2, GripVertical
+  Search, Plus, Zap, X, Loader2, LayoutDashboard, Trash2, GripVertical,
+  WifiOff, Wifi, HardDrive, Upload, Music
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
@@ -12,6 +13,13 @@ import { formatDuration } from '@/components/queue/SongCard'
 import { getQueue, updateQueueItem, removeFromQueue, reorderQueue, sendPlayerHeartbeat, getSmartFallback, searchSongs, addToQueue, reportBlockedSong } from '@/lib/api'
 import { supabase } from '@/lib/supabase'
 import { applyBusinessTheme } from '@/lib/theme'
+import {
+  getOfflineTracks,
+  addOfflineTracks,
+  removeOfflineTrack,
+  clearOfflineTracks,
+  createOfflineTrackUrl,
+} from '@/lib/offlineAudio'
 
 export default function PlayerPage() {
   const { businessSlug = 'tu-kva' } = useParams()
@@ -45,6 +53,20 @@ export default function PlayerPage() {
   const [draggedIndex, setDraggedIndex] = useState(null)
   const [dragOverIndex, setDragOverIndex] = useState(null)
 
+  // Estados del Modo Respaldo Offline (MP3 locales cuando se cae el internet)
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true))
+  const [isOfflineMode, setIsOfflineMode] = useState(false)
+  const [offlineTracks, setOfflineTracks] = useState([])
+  const [isOfflineModalOpen, setIsOfflineModalOpen] = useState(false)
+  const [isUploadingOffline, setIsUploadingOffline] = useState(false)
+
+  const offlineAudioRef = useRef(null)
+  const offlineObjectUrlRef = useRef(null)
+  const isOfflineModeRef = useRef(false)
+  const offlineTracksRef = useRef([])
+  const recentOfflineIdsRef = useRef([])
+  const pendingOnlineRecoveryRef = useRef(false)
+
   const playerRef = useRef(null)
   const currentTrackRef = useRef(null)
   const queueRef = useRef([])
@@ -67,6 +89,208 @@ export default function PlayerPage() {
   useEffect(() => {
     queueRef.current = queue
   }, [queue])
+
+  useEffect(() => {
+    isOfflineModeRef.current = isOfflineMode
+  }, [isOfflineMode])
+
+  useEffect(() => {
+    offlineTracksRef.current = offlineTracks
+  }, [offlineTracks])
+
+  // Cargar canciones MP3 locales guardadas en IndexedDB para este establecimiento
+  const refreshOfflineTracks = async () => {
+    try {
+      const list = await getOfflineTracks(businessSlug)
+      setOfflineTracks(list || [])
+      offlineTracksRef.current = list || []
+    } catch (err) {
+      console.warn('Error cargando respaldo offline:', err)
+    }
+  }
+
+  useEffect(() => {
+    refreshOfflineTracks()
+    return () => {
+      if (offlineObjectUrlRef.current) {
+        URL.revokeObjectURL(offlineObjectUrlRef.current)
+        offlineObjectUrlRef.current = null
+      }
+    }
+  }, [businessSlug])
+
+  // Reproducir una canción local MP3 aleatoria desde IndexedDB
+  const playNextOfflineTrack = async () => {
+    const pool = offlineTracksRef.current || []
+    if (pool.length === 0) {
+      toast.error('No hay canciones cargadas en el Respaldo Offline (MP3).', {
+        id: 'no-offline-tracks',
+        duration: 4500,
+      })
+      return false
+    }
+
+    const candidates = pool.filter((t) => !recentOfflineIdsRef.current.includes(t.id))
+    const finalPool = candidates.length > 0 ? candidates : pool
+    const chosen = finalPool[Math.floor(Math.random() * finalPool.length)]
+
+    recentOfflineIdsRef.current = [chosen.id, ...recentOfflineIdsRef.current.filter((id) => id !== chosen.id)].slice(0, 10)
+
+    if (offlineObjectUrlRef.current) {
+      URL.revokeObjectURL(offlineObjectUrlRef.current)
+      offlineObjectUrlRef.current = null
+    }
+
+    const objectUrl = createOfflineTrackUrl(chosen)
+    if (!objectUrl) return false
+    offlineObjectUrlRef.current = objectUrl
+
+    // Pausar YouTube silenciosamente mientras suena el respaldo local
+    try {
+      playerRef.current?.pauseVideo?.()
+    } catch {}
+
+    const offlineTrackObj = {
+      id: `offline-${chosen.id}-${Date.now()}`,
+      isFallback: true,
+      isOfflineTrack: true,
+      songs: {
+        provider_song_id: chosen.id,
+        title: chosen.title,
+        artist: chosen.artist,
+        thumbnail_url: null,
+        duration: 0,
+      },
+      tables: {
+        table_name: 'Respaldo Sin Internet (MP3 Local)',
+      },
+    }
+
+    currentTrackRef.current = offlineTrackObj
+    setCurrentTrack(offlineTrackObj)
+
+    const audioEl = offlineAudioRef.current
+    if (audioEl) {
+      audioEl.src = objectUrl
+      audioEl.volume = Math.max(0, Math.min(1, (volumeRef.current || 100) / 100))
+      audioEl.muted = isMuted
+      try {
+        await audioEl.play()
+        setIsPlaying(true)
+        setNeedsAudioUnlock(false)
+      } catch {
+        setNeedsAudioUnlock(true)
+      }
+    }
+    return true
+  }
+
+  // Entrar en Modo Respaldo Offline
+  const enterOfflineMode = async (reasonMsg) => {
+    if (offlineTracksRef.current.length === 0) {
+      toast.error('Se cayó el internet y no tienes MP3 cargados en Respaldo Offline.', {
+        id: 'offline-empty-warn',
+        duration: 5000,
+      })
+      return false
+    }
+    pendingOnlineRecoveryRef.current = false
+    isOfflineModeRef.current = true
+    setIsOfflineMode(true)
+    if (reasonMsg) {
+      toast(reasonMsg, { id: 'offline-mode-toast', duration: 4000 })
+    }
+    return await playNextOfflineTrack()
+  }
+
+  // Volver al Modo Online (YouTube en vivo + pedidos de mesas)
+  const exitOfflineModeToLive = async () => {
+    pendingOnlineRecoveryRef.current = false
+    isOfflineModeRef.current = false
+    setIsOfflineMode(false)
+    try {
+      offlineAudioRef.current?.pause()
+      if (offlineAudioRef.current) offlineAudioRef.current.src = ''
+    } catch {}
+    if (offlineObjectUrlRef.current) {
+      URL.revokeObjectURL(offlineObjectUrlRef.current)
+      offlineObjectUrlRef.current = null
+    }
+    toast.success('🌐 Volviendo a la playlist en vivo...', { id: 'online-recover', duration: 3000 })
+    currentTrackRef.current = null
+    setCurrentTrack(null)
+    await advanceToNextOrRandom(true)
+  }
+
+  // Subir archivos MP3 desde el computador del bar
+  const handleUploadOfflineFiles = async (e) => {
+    const files = e.target.files
+    if (!files || files.length === 0) return
+    setIsUploadingOffline(true)
+    try {
+      const added = await addOfflineTracks(businessSlug, files)
+      await refreshOfflineTracks()
+      if (added.length > 0) {
+        toast.success(`¡${added.length} ${added.length === 1 ? 'canción guardada' : 'canciones guardadas'} para reproducir sin internet!`)
+      } else {
+        toast.error('Selecciona archivos de audio válidos (.mp3, .m4a, .wav, .ogg)')
+      }
+    } catch (err) {
+      toast.error(err.message || 'No se pudieron guardar los archivos locales')
+    } finally {
+      setIsUploadingOffline(false)
+      e.target.value = ''
+    }
+  }
+
+  const handleDeleteOfflineTrack = async (trackId) => {
+    try {
+      await removeOfflineTrack(trackId)
+      await refreshOfflineTracks()
+      toast.success('Canción eliminada del respaldo offline')
+    } catch {
+      toast.error('No se pudo eliminar la canción')
+    }
+  }
+
+  const handleClearAllOfflineTracks = async () => {
+    if (!window.confirm('¿Vaciar todas las canciones del respaldo offline de este computador?')) return
+    try {
+      await clearOfflineTracks(businessSlug)
+      await refreshOfflineTracks()
+      toast.success('Respaldo offline vaciado')
+    } catch {
+      toast.error('Error al vaciar respaldo offline')
+    }
+  }
+
+  // Detectar automáticamente caída y regreso de internet en el navegador
+  useEffect(() => {
+    const handleOffline = () => {
+      setIsOnline(false)
+      if (!isOfflineModeRef.current && offlineTracksRef.current.length > 0) {
+        enterOfflineMode('📡 Sin internet: activando Respaldo Offline automático...')
+      }
+    }
+
+    const handleOnline = () => {
+      setIsOnline(true)
+      if (isOfflineModeRef.current) {
+        pendingOnlineRecoveryRef.current = true
+        toast.success(
+          '🌐 Internet restablecido: al terminar esta canción volverá a la playlist en vivo.',
+          { id: 'online-back-toast', duration: 5000 }
+        )
+      }
+    }
+
+    window.addEventListener('offline', handleOffline)
+    window.addEventListener('online', handleOnline)
+    return () => {
+      window.removeEventListener('offline', handleOffline)
+      window.removeEventListener('online', handleOnline)
+    }
+  }, [businessSlug])
 
   // Registrar ID de canción reproducida para no repetirla inmediatamente en modo aleatorio
   const recordPlayedSongId = (videoId) => {
@@ -261,6 +485,15 @@ export default function PlayerPage() {
   })
 
   const handleSkip = () => {
+    if (isOfflineModeRef.current) {
+      if (pendingOnlineRecoveryRef.current && navigator.onLine) {
+        exitOfflineModeToLive()
+      } else {
+        playNextOfflineTrack()
+        toast.success('Pasando a la siguiente canción offline')
+      }
+      return
+    }
     advanceToNextOrRandom(true)
   }
 
@@ -537,6 +770,10 @@ export default function PlayerPage() {
     const clamped = Math.max(0, Math.min(100, Math.round(Number(nextVol))))
     volumeRef.current = clamped
     setVolume(clamped)
+    if (offlineAudioRef.current) {
+      offlineAudioRef.current.volume = clamped / 100
+      offlineAudioRef.current.muted = clamped === 0
+    }
     if (playerRef.current && typeof playerRef.current.setVolume === 'function') {
       if (clamped === 0) {
         playerRef.current.setVolume(0)
@@ -666,6 +903,13 @@ export default function PlayerPage() {
 
       const badTrack = currentTrackRef.current
       const badId = badTrack?.songs?.provider_song_id
+
+      // Si no hay internet y hay canciones offline cargadas, activar Respaldo Offline inmediatamente
+      if (!navigator.onLine && offlineTracksRef.current.length > 0 && !isOfflineModeRef.current) {
+        enterOfflineMode('📡 Sin internet: activando Respaldo Offline automático...')
+        return
+      }
+
       if (badId) {
         failedVideoIdsRef.current.add(String(badId))
         recordPlayedSongId(badId)
@@ -770,6 +1014,7 @@ export default function PlayerPage() {
   // 7. Watchdog de progreso, anti-buffering (>20s) y detección de Autoplay bloqueado por Chrome
   useEffect(() => {
     const watchdogInterval = setInterval(() => {
+      if (isOfflineModeRef.current) return
       if (!playerRef.current || isTransitioningRef.current) return
 
       try {
@@ -801,6 +1046,10 @@ export default function PlayerPage() {
               bufferingSinceRef.current = Date.now()
             } else if (Date.now() - bufferingSinceRef.current > 20000) {
               bufferingSinceRef.current = null
+              if (!navigator.onLine && offlineTracksRef.current.length > 0) {
+                enterOfflineMode('📡 Conexión perdida: activando Respaldo Offline...')
+                return
+              }
               toast.error('Conexión lenta detectada. Pasando a la siguiente canción...', {
                 id: 'yt-buffer-skip',
                 duration: 3000,
@@ -830,10 +1079,18 @@ export default function PlayerPage() {
   }, [])
 
   const handleUnlockAudio = () => {
-    if (!playerRef.current) return
     manualPausedRef.current = false
     setNeedsAudioUnlock(false)
     unstartedSinceRef.current = null
+    if (isOfflineModeRef.current && offlineAudioRef.current) {
+      offlineAudioRef.current.muted = false
+      setIsMuted(false)
+      offlineAudioRef.current.play?.().catch(() => {})
+      setIsPlaying(true)
+      toast.success('Sonido del bar activado')
+      return
+    }
+    if (!playerRef.current) return
     try {
       playerRef.current.unMute?.()
       setIsMuted(false)
@@ -844,6 +1101,19 @@ export default function PlayerPage() {
   }
 
   const togglePlay = () => {
+    if (isOfflineModeRef.current && offlineAudioRef.current) {
+      if (isPlaying) {
+        manualPausedRef.current = true
+        offlineAudioRef.current.pause()
+        setIsPlaying(false)
+      } else {
+        manualPausedRef.current = false
+        setNeedsAudioUnlock(false)
+        offlineAudioRef.current.play?.().catch(() => {})
+        setIsPlaying(true)
+      }
+      return
+    }
     if (!playerRef.current) return
     if (isPlaying) {
       manualPausedRef.current = true
@@ -858,6 +1128,12 @@ export default function PlayerPage() {
   }
 
   const toggleMute = () => {
+    if (isOfflineModeRef.current && offlineAudioRef.current) {
+      const nextMuted = !isMuted
+      offlineAudioRef.current.muted = nextMuted
+      setIsMuted(nextMuted)
+      return
+    }
     if (!playerRef.current) return
     if (isMuted) {
       playerRef.current.unMute()
@@ -870,6 +1146,21 @@ export default function PlayerPage() {
 
   return (
     <div className="min-h-screen bg-dark-950 text-white flex flex-col justify-between p-4 lg:p-8 font-sans selection:bg-beer-500">
+      {/* Reproductor de Audio Local para Modo Respaldo Offline (sin internet) */}
+      <audio
+        ref={offlineAudioRef}
+        onEnded={() => {
+          if (pendingOnlineRecoveryRef.current && navigator.onLine) {
+            exitOfflineModeToLive()
+          } else {
+            playNextOfflineTrack()
+          }
+        }}
+        onPlay={() => setIsPlaying(true)}
+        onPause={() => setIsPlaying(false)}
+        className="hidden"
+      />
+
       {/* Barra Superior */}
       <header className="flex items-center justify-between border-b border-white/10 pb-4">
         <div className="flex items-center gap-4">
@@ -881,14 +1172,22 @@ export default function PlayerPage() {
           />
           <div className="hidden sm:block pl-4 border-l border-white/10">
             <h1 className="text-lg font-bold text-white font-display">{businessName}</h1>
-            <p className="text-xs text-beer-400 font-semibold flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span>
-              Reproductor Central del Bar Activo
+            <p className={`text-xs font-semibold flex items-center gap-1.5 ${
+              isOfflineMode ? 'text-amber-400' : !isOnline ? 'text-red-400' : 'text-beer-400'
+            }`}>
+              <span className={`w-2 h-2 rounded-full animate-pulse ${
+                isOfflineMode ? 'bg-amber-400' : !isOnline ? 'bg-red-500' : 'bg-green-500'
+              }`}></span>
+              {isOfflineMode
+                ? 'Modo Respaldo Offline (Audio Local)'
+                : !isOnline
+                ? 'Sin conexión a internet'
+                : 'Reproductor Central del Bar Activo'}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3 flex-wrap justify-end">
           {/* Botón para volver al Dashboard Administrativo */}
           <Link
             to="/admin/dashboard"
@@ -898,6 +1197,27 @@ export default function PlayerPage() {
             <LayoutDashboard className="w-4 h-4 text-beer-400" />
             <span className="hidden sm:inline">Panel Admin</span>
           </Link>
+
+          {/* Botón de Respaldo Offline (MP3 locales) */}
+          <button
+            onClick={() => setIsOfflineModalOpen(true)}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all border ${
+              isOfflineMode
+                ? 'bg-amber-500/20 border-amber-500/50 text-amber-300 hover:bg-amber-500/30'
+                : 'bg-white/5 hover:bg-white/10 border-white/10 text-gray-300 hover:text-white'
+            }`}
+            title="Cargar o gestionar canciones locales sin internet"
+          >
+            {isOfflineMode || !isOnline ? (
+              <WifiOff className="w-4 h-4 text-amber-400" />
+            ) : (
+              <HardDrive className="w-4 h-4 text-beer-400" />
+            )}
+            <span className="hidden md:inline">Respaldo Offline</span>
+            <span className="px-1.5 py-0.5 rounded-md bg-white/10 text-[10px] font-bold">
+              {offlineTracks.length}
+            </span>
+          </button>
 
           {/* Botón para abrir el Buscador del Bar / DJ */}
           <button
@@ -929,6 +1249,56 @@ export default function PlayerPage() {
         <div className="lg:col-span-7 xl:col-span-8 flex flex-col gap-4">
           <div className="relative aspect-video w-full rounded-3xl overflow-hidden bg-black border border-beer-500/30 shadow-2xl shadow-beer/10">
             <div id="yt-player-container" className="w-full h-full"></div>
+
+            {/* Overlay Visual cuando está activo el Respaldo Offline */}
+            {isOfflineMode && (
+              <div className="absolute inset-0 z-20 bg-gradient-to-br from-dark-950 via-dark-200 to-black flex flex-col items-center justify-center p-6 text-center">
+                <div className="w-20 h-20 rounded-full bg-amber-500/15 border border-amber-500/40 flex items-center justify-center mb-4 shadow-lg shadow-amber-500/10">
+                  {isOnline ? (
+                    <Wifi className="w-9 h-9 text-green-400 animate-pulse" />
+                  ) : (
+                    <WifiOff className="w-9 h-9 text-amber-400 animate-pulse" />
+                  )}
+                </div>
+
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/30 mb-3">
+                  <HardDrive className="w-3.5 h-3.5" />
+                  Modo Respaldo Offline Activo
+                </span>
+
+                <h2 className="text-xl sm:text-2xl font-bold text-white font-display max-w-lg truncate">
+                  {currentTrack?.songs?.title || 'Reproduciendo música local...'}
+                </h2>
+                <p className="text-sm text-gray-400 mt-1">
+                  {currentTrack?.songs?.artist || 'Audio guardado en este computador'}
+                </p>
+
+                <p className="text-xs text-gray-400 mt-4 max-w-md">
+                  {isOnline
+                    ? '🌐 ¡Internet restablecido! Al terminar esta canción volverá a la playlist en vivo, o puedes volver ahora.'
+                    : '📡 Sin conexión a internet. Sonando éxitos locales del bar automáticamente.'}
+                </p>
+
+                <div className="flex flex-wrap items-center justify-center gap-3 mt-6">
+                  {isOnline && (
+                    <button
+                      onClick={exitOfflineModeToLive}
+                      className="flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-beer-gradient text-dark-200 font-bold text-xs sm:text-sm hover:brightness-110 active:scale-95 transition-all shadow-lg shadow-beer/20"
+                    >
+                      <Wifi className="w-4 h-4" />
+                      Volver a Playlist en Vivo
+                    </button>
+                  )}
+                  <button
+                    onClick={handleSkip}
+                    className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white/10 hover:bg-white/15 text-white font-semibold text-xs sm:text-sm border border-white/10 transition-all"
+                  >
+                    <SkipForward className="w-4 h-4 text-beer-400" />
+                    Siguiente
+                  </button>
+                </div>
+              </div>
+            )}
 
             {needsAudioUnlock && currentTrack && (
               <div className="absolute inset-0 z-20 bg-black/75 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center">
@@ -1209,6 +1579,149 @@ export default function PlayerPage() {
                 <p className="text-center py-10 text-gray-500 text-sm">
                   Escribe el nombre de una canción o artista para buscar en YouTube.
                 </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Respaldo Offline (MP3 / Audio Local) */}
+      {isOfflineModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-dark-100 border border-white/10 rounded-3xl w-full max-w-2xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+            {/* Cabecera del Modal */}
+            <div className="p-5 border-b border-white/10 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
+                  <HardDrive className="w-5 h-5 text-amber-400" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-white font-display">
+                    Respaldo Offline (Sin Internet)
+                  </h2>
+                  <p className="text-xs text-gray-400">
+                    Sube los MP3 más sonados del bar; se guardan en este PC y suenan automáticamente si cae el internet.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsOfflineModalOpen(false)}
+                className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white transition-colors"
+                title="Cerrar"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Zona de Carga y Acciones Rápidas */}
+            <div className="p-5 border-b border-white/10 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-dark-50/40">
+              <label className="flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-beer-gradient text-dark-200 font-bold text-sm cursor-pointer hover:brightness-110 active:scale-[0.99] transition-all shadow-md shadow-beer/20">
+                {isUploadingOffline ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Guardando canciones...</span>
+                  </>
+                ) : (
+                  <>
+                    <Upload className="w-4 h-4" />
+                    <span>Subir MP3 / Audios desde este PC</span>
+                  </>
+                )}
+                <input
+                  type="file"
+                  accept="audio/*"
+                  multiple
+                  onChange={handleUploadOfflineFiles}
+                  disabled={isUploadingOffline}
+                  className="hidden"
+                />
+              </label>
+
+              <button
+                onClick={() => {
+                  if (isOfflineMode) {
+                    exitOfflineModeToLive()
+                  } else {
+                    enterOfflineMode('Modo Respaldo Offline activado manualmente')
+                    setIsOfflineModalOpen(false)
+                  }
+                }}
+                disabled={!isOfflineMode && offlineTracks.length === 0}
+                className={`flex items-center justify-center gap-2 px-4 py-3 rounded-2xl font-semibold text-xs sm:text-sm border transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
+                  isOfflineMode
+                    ? 'bg-green-500/20 border-green-500/40 text-green-300 hover:bg-green-500/30'
+                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-white'
+                }`}
+              >
+                {isOfflineMode ? (
+                  <>
+                    <Wifi className="w-4 h-4" />
+                    <span>Volver a Playlist en Vivo</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-4 h-4 text-amber-400" />
+                    <span>Probar Modo Offline</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* Lista de Canciones Guardadas */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-2">
+              {offlineTracks.length === 0 ? (
+                <div className="text-center py-10 px-4">
+                  <Music className="w-10 h-10 text-gray-600 mx-auto mb-3" />
+                  <p className="text-sm font-semibold text-gray-300">
+                    Aún no hay canciones en el respaldo offline
+                  </p>
+                  <p className="text-xs text-gray-500 mt-1 max-w-md mx-auto">
+                    Haz clic en &ldquo;Subir MP3 / Audios desde este PC&rdquo; y selecciona una carpeta o varios archivos (ej. &ldquo;Artista - Canción.mp3&rdquo;).
+                  </p>
+                </div>
+              ) : (
+                offlineTracks.map((track, idx) => (
+                  <div
+                    key={track.id}
+                    className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-white/5 border border-white/5 hover:border-white/10 transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-6 text-center text-xs font-bold text-gray-500">
+                        {idx + 1}
+                      </span>
+                      <div className="w-9 h-9 rounded-xl bg-amber-500/15 flex items-center justify-center shrink-0">
+                        <Music className="w-4 h-4 text-amber-400" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-white truncate">{track.title}</p>
+                        <p className="text-xs text-gray-400 truncate">
+                          {track.artist}
+                          {track.size ? ` • ${(track.size / (1024 * 1024)).toFixed(1)} MB` : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => handleDeleteOfflineTrack(track.id)}
+                      className="p-2 rounded-xl text-gray-400 hover:text-red-400 hover:bg-red-500/10 transition-colors shrink-0"
+                      title="Eliminar canción"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Pie del Modal */}
+            <div className="p-4 border-t border-white/10 flex items-center justify-between text-xs text-gray-400 bg-dark-50/40">
+              <span>{offlineTracks.length} {offlineTracks.length === 1 ? 'canción guardada' : 'canciones guardadas'} localmente</span>
+              {offlineTracks.length > 0 && (
+                <button
+                  onClick={handleClearAllOfflineTracks}
+                  className="text-red-400 hover:text-red-300 font-semibold transition-colors"
+                >
+                  Vaciar todo
+                </button>
               )}
             </div>
           </div>
