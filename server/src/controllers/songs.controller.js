@@ -367,9 +367,14 @@ export async function getSmartFallbackSongs(req, res) {
       (s) => !excludeIds.has(String(s.provider_song_id))
     )
 
-    // Si hay canciones más sonadas disponibles en el historial del bar, usar el Top 15
+    const parsedLimit = parseInt(req.query.limit, 10)
+    const resultLimit = Number.isFinite(parsedLimit)
+      ? Math.min(Math.max(parsedLimit, 1), 50)
+      : 15
+
+    // Si hay canciones más sonadas disponibles en el historial del bar, usar el Top solicitado (por defecto 15)
     if (filteredMostPlayed.length > 0) {
-      const topPool = filteredMostPlayed.slice(0, 15)
+      const topPool = filteredMostPlayed.slice(0, resultLimit)
       return res.json({
         success: true,
         source: 'most_played_bar',

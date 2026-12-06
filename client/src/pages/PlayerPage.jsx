@@ -4,7 +4,8 @@ import {
   Play, Pause, SkipForward, Volume2, VolumeX, 
   MonitorSpeaker, Users, Disc3, Radio, RefreshCw,
   Search, Plus, Zap, X, Loader2, LayoutDashboard, Trash2, GripVertical,
-  WifiOff, Wifi, HardDrive, Upload, Music
+  WifiOff, Wifi, HardDrive, Upload, Music,
+  Copy, Check, ExternalLink, TrendingUp
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
@@ -59,6 +60,10 @@ export default function PlayerPage() {
   const [offlineTracks, setOfflineTracks] = useState([])
   const [isOfflineModalOpen, setIsOfflineModalOpen] = useState(false)
   const [isUploadingOffline, setIsUploadingOffline] = useState(false)
+  const [offlineModalTab, setOfflineModalTab] = useState('local')
+  const [topBarSongs, setTopBarSongs] = useState([])
+  const [isLoadingTopSongs, setIsLoadingTopSongs] = useState(false)
+  const [copiedTopList, setCopiedTopList] = useState(false)
 
   const offlineAudioRef = useRef(null)
   const offlineObjectUrlRef = useRef(null)
@@ -261,6 +266,33 @@ export default function PlayerPage() {
       toast.success('Respaldo offline vaciado')
     } catch {
       toast.error('Error al vaciar respaldo offline')
+    }
+  }
+
+  const loadTopBarSongs = async () => {
+    setIsLoadingTopSongs(true)
+    try {
+      const res = await getSmartFallback(businessSlug, [], 20)
+      setTopBarSongs(res?.data || [])
+    } catch {
+      toast.error('No se pudo cargar el Top 20 del bar')
+    } finally {
+      setIsLoadingTopSongs(false)
+    }
+  }
+
+  const handleCopyTop20List = async () => {
+    if (topBarSongs.length === 0) return
+    const text = topBarSongs
+      .map((s, idx) => `${idx + 1}. ${s.artist ? `${s.artist} - ` : ''}${s.title} (https://www.youtube.com/watch?v=${s.provider_song_id})`)
+      .join('\n')
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedTopList(true)
+      toast.success('Lista Top 20 copiada al portapapeles')
+      setTimeout(() => setCopiedTopList(false), 2500)
+    } catch {
+      toast.error('No se pudo copiar la lista')
     }
   }
 
@@ -1600,7 +1632,7 @@ export default function PlayerPage() {
                     Respaldo Offline (Sin Internet)
                   </h2>
                   <p className="text-xs text-gray-400">
-                    Sube los MP3 más sonados del bar; se guardan en este PC y suenan automáticamente si cae el internet.
+                    Sube MP3 locales para respaldo automático o consulta el Top 20 del bar para tu playlist de YouTube Premium.
                   </p>
                 </div>
               </div>
@@ -1613,117 +1645,238 @@ export default function PlayerPage() {
               </button>
             </div>
 
-            {/* Zona de Carga y Acciones Rápidas */}
-            <div className="p-5 border-b border-white/10 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-dark-50/40">
-              <label className="flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-beer-gradient text-dark-200 font-bold text-sm cursor-pointer hover:brightness-110 active:scale-[0.99] transition-all shadow-md shadow-beer/20">
-                {isUploadingOffline ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Guardando canciones...</span>
-                  </>
-                ) : (
-                  <>
-                    <Upload className="w-4 h-4" />
-                    <span>Subir MP3 / Audios desde este PC</span>
-                  </>
-                )}
-                <input
-                  type="file"
-                  accept="audio/*"
-                  multiple
-                  onChange={handleUploadOfflineFiles}
-                  disabled={isUploadingOffline}
-                  className="hidden"
-                />
-              </label>
-
+            {/* Pestañas del Modal */}
+            <div className="px-5 pt-3 border-b border-white/10 flex items-center gap-2 bg-dark-50/20">
               <button
-                onClick={() => {
-                  if (isOfflineMode) {
-                    exitOfflineModeToLive()
-                  } else {
-                    enterOfflineMode('Modo Respaldo Offline activado manualmente')
-                    setIsOfflineModalOpen(false)
-                  }
-                }}
-                disabled={!isOfflineMode && offlineTracks.length === 0}
-                className={`flex items-center justify-center gap-2 px-4 py-3 rounded-2xl font-semibold text-xs sm:text-sm border transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
-                  isOfflineMode
-                    ? 'bg-green-500/20 border-green-500/40 text-green-300 hover:bg-green-500/30'
-                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-white'
+                onClick={() => setOfflineModalTab('local')}
+                className={`flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 transition-colors ${
+                  offlineModalTab === 'local'
+                    ? 'border-beer-400 text-beer-400'
+                    : 'border-transparent text-gray-400 hover:text-white'
                 }`}
               >
-                {isOfflineMode ? (
-                  <>
-                    <Wifi className="w-4 h-4" />
-                    <span>Volver a Playlist en Vivo</span>
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-4 h-4 text-amber-400" />
-                    <span>Probar Modo Offline</span>
-                  </>
-                )}
+                <HardDrive className="w-4 h-4" />
+                <span>Audios en este PC ({offlineTracks.length})</span>
+              </button>
+              <button
+                onClick={() => {
+                  setOfflineModalTab('top20')
+                  if (topBarSongs.length === 0) {
+                    loadTopBarSongs()
+                  }
+                }}
+                className={`flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 transition-colors ${
+                  offlineModalTab === 'top20'
+                    ? 'border-beer-400 text-beer-400'
+                    : 'border-transparent text-gray-400 hover:text-white'
+                }`}
+              >
+                <TrendingUp className="w-4 h-4" />
+                <span>Top 20 más sonadas del bar</span>
               </button>
             </div>
 
-            {/* Lista de Canciones Guardadas */}
-            <div className="flex-1 overflow-y-auto p-5 space-y-2">
-              {offlineTracks.length === 0 ? (
-                <div className="text-center py-10 px-4">
-                  <Music className="w-10 h-10 text-gray-600 mx-auto mb-3" />
-                  <p className="text-sm font-semibold text-gray-300">
-                    Aún no hay canciones en el respaldo offline
-                  </p>
-                  <p className="text-xs text-gray-500 mt-1 max-w-md mx-auto">
-                    Haz clic en &ldquo;Subir MP3 / Audios desde este PC&rdquo; y selecciona una carpeta o varios archivos (ej. &ldquo;Artista - Canción.mp3&rdquo;).
-                  </p>
-                </div>
-              ) : (
-                offlineTracks.map((track, idx) => (
-                  <div
-                    key={track.id}
-                    className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-white/5 border border-white/5 hover:border-white/10 transition-colors"
+            {offlineModalTab === 'local' ? (
+              <>
+                {/* Zona de Carga y Acciones Rápidas */}
+                <div className="p-5 border-b border-white/10 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-dark-50/40">
+                  <label className="flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-beer-gradient text-dark-200 font-bold text-sm cursor-pointer hover:brightness-110 active:scale-[0.99] transition-all shadow-md shadow-beer/20">
+                    {isUploadingOffline ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Guardando canciones...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="w-4 h-4" />
+                        <span>Subir MP3 / Audios desde este PC</span>
+                      </>
+                    )}
+                    <input
+                      type="file"
+                      accept="audio/*"
+                      multiple
+                      onChange={handleUploadOfflineFiles}
+                      disabled={isUploadingOffline}
+                      className="hidden"
+                    />
+                  </label>
+
+                  <button
+                    onClick={() => {
+                      if (isOfflineMode) {
+                        exitOfflineModeToLive()
+                      } else {
+                        enterOfflineMode('Modo Respaldo Offline activado manualmente')
+                        setIsOfflineModalOpen(false)
+                      }
+                    }}
+                    disabled={!isOfflineMode && offlineTracks.length === 0}
+                    className={`flex items-center justify-center gap-2 px-4 py-3 rounded-2xl font-semibold text-xs sm:text-sm border transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
+                      isOfflineMode
+                        ? 'bg-green-500/20 border-green-500/40 text-green-300 hover:bg-green-500/30'
+                        : 'bg-white/5 hover:bg-white/10 border-white/10 text-white'
+                    }`}
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-6 text-center text-xs font-bold text-gray-500">
-                        {idx + 1}
-                      </span>
-                      <div className="w-9 h-9 rounded-xl bg-amber-500/15 flex items-center justify-center shrink-0">
-                        <Music className="w-4 h-4 text-amber-400" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-white truncate">{track.title}</p>
-                        <p className="text-xs text-gray-400 truncate">
-                          {track.artist}
-                          {track.size ? ` • ${(track.size / (1024 * 1024)).toFixed(1)} MB` : ''}
-                        </p>
-                      </div>
+                    {isOfflineMode ? (
+                      <>
+                        <Wifi className="w-4 h-4" />
+                        <span>Volver a Playlist en Vivo</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-4 h-4 text-amber-400" />
+                        <span>Probar Modo Offline</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {/* Lista de Canciones Guardadas */}
+                <div className="flex-1 overflow-y-auto p-5 space-y-2">
+                  {offlineTracks.length === 0 ? (
+                    <div className="text-center py-10 px-4">
+                      <Music className="w-10 h-10 text-gray-600 mx-auto mb-3" />
+                      <p className="text-sm font-semibold text-gray-300">
+                        Aún no hay canciones en el respaldo offline
+                      </p>
+                      <p className="text-xs text-gray-500 mt-1 max-w-md mx-auto">
+                        Haz clic en &ldquo;Subir MP3 / Audios desde este PC&rdquo; y selecciona varios archivos, o revisa la pestaña &ldquo;Top 20 más sonadas del bar&rdquo; para armar tu lista.
+                      </p>
                     </div>
+                  ) : (
+                    offlineTracks.map((track, idx) => (
+                      <div
+                        key={track.id}
+                        className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-white/5 border border-white/5 hover:border-white/10 transition-colors"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="w-6 text-center text-xs font-bold text-gray-500">
+                            {idx + 1}
+                          </span>
+                          <div className="w-9 h-9 rounded-xl bg-amber-500/15 flex items-center justify-center shrink-0">
+                            <Music className="w-4 h-4 text-amber-400" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-white truncate">{track.title}</p>
+                            <p className="text-xs text-gray-400 truncate">
+                              {track.artist}
+                              {track.size ? ` • ${(track.size / (1024 * 1024)).toFixed(1)} MB` : ''}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => handleDeleteOfflineTrack(track.id)}
+                          className="p-2 rounded-xl text-gray-400 hover:text-red-400 hover:bg-red-500/10 transition-colors shrink-0"
+                          title="Eliminar canción"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                {/* Pie del Modal */}
+                <div className="p-4 border-t border-white/10 flex items-center justify-between text-xs text-gray-400 bg-dark-50/40">
+                  <span>{offlineTracks.length} {offlineTracks.length === 1 ? 'canción guardada' : 'canciones guardadas'} localmente</span>
+                  {offlineTracks.length > 0 && (
                     <button
-                      onClick={() => handleDeleteOfflineTrack(track.id)}
-                      className="p-2 rounded-xl text-gray-400 hover:text-red-400 hover:bg-red-500/10 transition-colors shrink-0"
-                      title="Eliminar canción"
+                      onClick={handleClearAllOfflineTracks}
+                      className="text-red-400 hover:text-red-300 font-semibold transition-colors"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      Vaciar todo
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                {/* Barra de acciones Top 20 */}
+                <div className="p-4 border-b border-white/10 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-dark-50/40">
+                  <p className="text-xs text-gray-300 leading-relaxed">
+                    Guarda estas 20 canciones en una playlist descargada de <strong className="text-white">YouTube Music Premium</strong> o súbelas en MP3 en la pestaña anterior.
+                  </p>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      onClick={handleCopyTop20List}
+                      disabled={topBarSongs.length === 0}
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-beer-gradient text-dark-200 font-bold text-xs hover:brightness-110 disabled:opacity-40 transition-all"
+                    >
+                      {copiedTopList ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedTopList ? 'Copiado' : 'Copiar lista'}</span>
+                    </button>
+                    <button
+                      onClick={loadTopBarSongs}
+                      disabled={isLoadingTopSongs}
+                      className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 hover:text-white border border-white/10 transition-colors"
+                      title="Actualizar Top 20"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${isLoadingTopSongs ? 'animate-spin' : ''}`} />
                     </button>
                   </div>
-                ))
-              )}
-            </div>
+                </div>
 
-            {/* Pie del Modal */}
-            <div className="p-4 border-t border-white/10 flex items-center justify-between text-xs text-gray-400 bg-dark-50/40">
-              <span>{offlineTracks.length} {offlineTracks.length === 1 ? 'canción guardada' : 'canciones guardadas'} localmente</span>
-              {offlineTracks.length > 0 && (
-                <button
-                  onClick={handleClearAllOfflineTracks}
-                  className="text-red-400 hover:text-red-300 font-semibold transition-colors"
-                >
-                  Vaciar todo
-                </button>
-              )}
-            </div>
+                {/* Lista Top 20 más sonadas */}
+                <div className="flex-1 overflow-y-auto p-5 space-y-2">
+                  {isLoadingTopSongs ? (
+                    <div className="flex items-center justify-center py-12 text-gray-400 gap-2 text-sm">
+                      <Loader2 className="w-5 h-5 animate-spin text-beer-400" />
+                      <span>Calculando las más sonadas del bar...</span>
+                    </div>
+                  ) : topBarSongs.length === 0 ? (
+                    <div className="text-center py-10 px-4">
+                      <TrendingUp className="w-10 h-10 text-gray-600 mx-auto mb-3" />
+                      <p className="text-sm font-semibold text-gray-300">
+                        Aún no hay historial suficiente en este bar
+                      </p>
+                      <p className="text-xs text-gray-500 mt-1">
+                        A medida que los clientes pidan canciones, aquí aparecerá el Top 20 más sonado.
+                      </p>
+                    </div>
+                  ) : (
+                    topBarSongs.map((song, idx) => (
+                      <div
+                        key={song.provider_song_id || song.id || idx}
+                        className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-white/5 border border-white/5 hover:border-white/10 transition-colors"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className={`w-6 text-center text-xs font-bold shrink-0 ${
+                            idx < 3 ? 'text-beer-400' : 'text-gray-500'
+                          }`}>
+                            #{idx + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-white truncate">{song.title}</p>
+                            <p className="text-xs text-gray-400 truncate">
+                              {song.artist || 'YouTube'}
+                              {song.play_count ? ` • ${song.play_count} ${song.play_count === 1 ? 'vez' : 'veces'}` : ''}
+                            </p>
+                          </div>
+                        </div>
+                        {song.provider_song_id && (
+                          <a
+                            href={`https://music.youtube.com/watch?v=${song.provider_song_id}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-beer-400 hover:text-beer-300 font-semibold border border-white/10 shrink-0 transition-colors"
+                            title="Abrir en YouTube Music"
+                          >
+                            <span>Abrir</span>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="p-4 border-t border-white/10 flex items-center justify-between text-xs text-gray-400 bg-dark-50/40">
+                  <span>Top {topBarSongs.length} canciones más pedidas en {businessName}</span>
+                  <span>Fuente: historial del bar</span>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

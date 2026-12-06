@@ -100,11 +100,18 @@ export const searchSongs = (query, options = {}) =>
  * Obtener canciones más sonadas del bar / ambiente inteligente
  * @param {string} businessSlug
  * @param {string[]} excludeIds - IDs de canciones recientes a evitar repetir
+ * @param {number} [limit] - Cantidad máxima de canciones a devolver (1-50)
  */
-export const getSmartFallback = (businessSlug, excludeIds = []) => {
-  const excludeQuery =
-    excludeIds.length > 0 ? `?exclude=${encodeURIComponent(excludeIds.join(','))}` : ''
-  return apiFetch(`/songs/smart-fallback/${businessSlug}${excludeQuery}`)
+export const getSmartFallback = (businessSlug, excludeIds = [], limit) => {
+  const params = new URLSearchParams()
+  if (excludeIds.length > 0) {
+    params.set('exclude', excludeIds.join(','))
+  }
+  if (limit) {
+    params.set('limit', String(limit))
+  }
+  const qs = params.toString()
+  return apiFetch(`/songs/smart-fallback/${businessSlug}${qs ? `?${qs}` : ''}`)
 }
 
 // ---- Queue API ----
