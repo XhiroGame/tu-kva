@@ -1795,9 +1795,24 @@ export default function PlayerPage() {
                 {/* Barra de acciones Top 20 */}
                 <div className="p-4 border-b border-white/10 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-dark-50/40">
                   <p className="text-xs text-gray-300 leading-relaxed">
-                    Guarda estas 20 canciones en una playlist descargada de <strong className="text-white">YouTube Music Premium</strong> o súbelas en MP3 en la pestaña anterior.
+                    Abre las 20 juntas en YouTube y dale <strong className="text-white">Guardar playlist</strong> para descargarlas con <strong className="text-white">YouTube Premium</strong>, o súbelas en MP3.
                   </p>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    {topBarSongs.some((s) => s.provider_song_id) && (
+                      <a
+                        href={`https://www.youtube.com/watch_videos?video_ids=${topBarSongs
+                          .map((s) => s.provider_song_id)
+                          .filter(Boolean)
+                          .join(',')}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs transition-all shadow-md shadow-red-600/20"
+                        title="Abre las 20 canciones juntas como playlist en YouTube"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Abrir Playlist en YouTube</span>
+                      </a>
+                    )}
                     <button
                       onClick={handleCopyTop20List}
                       disabled={topBarSongs.length === 0}
