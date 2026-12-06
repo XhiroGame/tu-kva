@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect } from 'react'
+import { createContext, useContext, useState, useEffect, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
 import { getAdminProfile } from '@/lib/api'
 import { applyBusinessTheme } from '@/lib/theme'
@@ -26,6 +26,7 @@ export function AppProvider({ children }) {
   const [isSuperAdmin, setIsSuperAdmin] = useState(false)
   const [isLoading, setIsLoading]     = useState(true)
   const [isProfileLoading, setIsProfileLoading] = useState(false)
+  const lastSyncedUserIdRef = useRef(null)
 
   const setBusiness = (nextBizOrUpdater) => {
     setBusinessState((prev) => {
@@ -42,15 +43,18 @@ export function AppProvider({ children }) {
     })
   }
 
-  const syncUserProfile = async (currentSession) => {
+  const syncUserProfile = async (currentSession, { silent = false } = {}) => {
     if (!currentSession?.user) {
+      lastSyncedUserIdRef.current = null
       setBusiness(null)
       setIsSuperAdmin(false)
       setIsProfileLoading(false)
       return
     }
 
-    setIsProfileLoading(true)
+    if (!silent) {
+      setIsProfileLoading(true)
+    }
     try {
       const res = await getAdminProfile()
       if (res?.success && res.data) {
@@ -76,6 +80,7 @@ export function AppProvider({ children }) {
           setBusinessState(effectiveBiz)
           applyBusinessTheme(effectiveBiz.branding)
         }
+        lastSyncedUserIdRef.current = currentSession.user.id
       }
     } catch (err) {
       console.warn('No se pudo cargar perfil extendido, usando metadata del usuario:', err)
@@ -88,6 +93,7 @@ export function AppProvider({ children }) {
           slug: fallbackSlug,
         }
       )
+      lastSyncedUserIdRef.current = currentSession.user.id
     } finally {
       setIsProfileLoading(false)
     }
@@ -106,12 +112,18 @@ export function AppProvider({ children }) {
 
     // Listen for auth state changes
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
-        setSession(session)
-        setUser(session?.user ?? null)
-        if (session) {
-          syncUserProfile(session)
+      (event, nextSession) => {
+        setSession(nextSession)
+        setUser((prev) => (prev?.id === nextSession?.user?.id ? prev : nextSession?.user ?? null))
+
+        if (nextSession) {
+          // Evitar recargar el perfil y desmontar rutas protegidas al volver de otra pestaña
+          if (event === 'TOKEN_REFRESHED' || lastSyncedUserIdRef.current === nextSession.user.id) {
+            return
+          }
+          syncUserProfile(nextSession)
         } else {
+          lastSyncedUserIdRef.current = null
           setBusiness(null)
           setIsSuperAdmin(false)
         }
@@ -123,6 +135,7 @@ export function AppProvider({ children }) {
 
   const signOut = async () => {
     await supabase.auth.signOut()
+    lastSyncedUserIdRef.current = null
     setBusiness(null)
     setIsSuperAdmin(false)
   }
@@ -133,10 +146,10 @@ export function AppProvider({ children }) {
     business,
     setBusiness,
     isSuperAdmin,
-    isLoading: isLoading || isProfileLoading,
+    isLoading: isLoading || (isProfileLoading && !business),
     isAuthenticated: !!session,
     signOut,
-    refreshProfile: () => syncUserProfile(session),
+    refreshProfile: () => syncUserProfile(session, { silent: true }),
   }
 
   return (
