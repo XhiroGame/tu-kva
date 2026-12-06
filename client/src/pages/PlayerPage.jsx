@@ -345,13 +345,14 @@ export default function PlayerPage() {
     }
   }
 
-  // Asegurar que cuando el reproductor esté listo se cargue el video actual
+  // Asegurar que cuando el reproductor esté listo se cargue el video actual (solo modo online)
   useEffect(() => {
+    if (isOfflineModeRef.current || currentTrack?.isOfflineTrack) return
     const videoId = currentTrack?.songs?.provider_song_id
     if (playerReady && videoId && loadedVideoIdRef.current !== String(videoId)) {
       loadVideoInPlayer(videoId)
     }
-  }, [playerReady, currentTrack?.songs?.provider_song_id])
+  }, [playerReady, currentTrack?.songs?.provider_song_id, currentTrack?.isOfflineTrack])
 
   // Reproducir una canción aleatoria de las MÁS SONADAS del bar cuando la lista está vacía
   const playSmartAmbientTrack = async () => {
@@ -512,6 +513,7 @@ export default function PlayerPage() {
   // Actualizar siempre la referencia para los callbacks
   useEffect(() => {
     handleTrackEndedRef.current = () => {
+      if (isOfflineModeRef.current) return
       advanceToNextOrRandom(false)
     }
   })
@@ -585,6 +587,9 @@ export default function PlayerPage() {
         const pendingList = res.queue || []
         setQueue(pendingList)
 
+        // Si el Respaldo Offline está activo, no interrumpir el audio local con YouTube
+        if (isOfflineModeRef.current) return
+
         const activeTrack = currentTrackRef.current
 
         // Caso 1: Hay una canción marcada explícitamente como 'playing' en la BD por DJ o Mesa
@@ -652,6 +657,19 @@ export default function PlayerPage() {
     setBusySongActionId(`play-${song.provider_song_id}`)
     isTransitioningRef.current = true
     try {
+      if (isOfflineModeRef.current) {
+        pendingOnlineRecoveryRef.current = false
+        isOfflineModeRef.current = false
+        setIsOfflineMode(false)
+        try {
+          offlineAudioRef.current?.pause()
+          if (offlineAudioRef.current) offlineAudioRef.current.src = ''
+        } catch {}
+        if (offlineObjectUrlRef.current) {
+          URL.revokeObjectURL(offlineObjectUrlRef.current)
+          offlineObjectUrlRef.current = null
+        }
+      }
       const activeTrack = currentTrackRef.current
       // 1. Guardar la canción actual si había una de la cola
       if (activeTrack && !activeTrack.isFallback && activeTrack.id) {
@@ -784,19 +802,24 @@ export default function PlayerPage() {
       ping(isPlaying)
     }, 2500)
 
+    return () => {
+      clearInterval(hbInterval)
+    }
+  }, [businessSlug, isPlaying, currentTrack?.id, currentTrack?.songs?.provider_song_id])
+
+  // Notificar desconexión solo al cerrar/salir de la página o desmontar el reproductor
+  useEffect(() => {
     const handleBeforeUnload = () => {
-      ping(false)
+      sendPlayerHeartbeat(businessSlug, false, currentTrackRef.current).catch(() => {})
     }
     window.addEventListener('pagehide', handleBeforeUnload)
     window.addEventListener('beforeunload', handleBeforeUnload)
-
     return () => {
-      clearInterval(hbInterval)
       window.removeEventListener('pagehide', handleBeforeUnload)
       window.removeEventListener('beforeunload', handleBeforeUnload)
-      ping(false)
+      handleBeforeUnload()
     }
-  }, [businessSlug, isPlaying, currentTrack?.id, currentTrack?.songs?.provider_song_id])
+  }, [businessSlug])
 
   const applyVolume = (nextVol) => {
     const clamped = Math.max(0, Math.min(100, Math.round(Number(nextVol))))
@@ -930,6 +953,7 @@ export default function PlayerPage() {
   // Mantener siempre actualizado el manejador de errores de YouTube para evitar closures obsoletos
   useEffect(() => {
     onErrorHandlerRef.current = async (event) => {
+      if (isOfflineModeRef.current) return
       const errorCode = event.data
       console.warn('Video de YouTube no disponible o bloqueado para embed:', errorCode)
 
