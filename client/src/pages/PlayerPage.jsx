@@ -5,7 +5,7 @@ import {
   MonitorSpeaker, Users, Disc3, Radio, RefreshCw,
   Search, Plus, Zap, X, Loader2, LayoutDashboard, Trash2, GripVertical,
   WifiOff, Wifi, HardDrive, Upload, Music,
-  Copy, Check, ExternalLink, TrendingUp
+  Copy, Check, ExternalLink, TrendingUp, AlertTriangle
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
@@ -64,6 +64,7 @@ export default function PlayerPage() {
   const [topBarSongs, setTopBarSongs] = useState([])
   const [isLoadingTopSongs, setIsLoadingTopSongs] = useState(false)
   const [copiedTopList, setCopiedTopList] = useState(false)
+  const [duplicatePlayerWarning, setDuplicatePlayerWarning] = useState(false)
 
   const offlineAudioRef = useRef(null)
   const offlineObjectUrlRef = useRef(null)
@@ -71,7 +72,10 @@ export default function PlayerPage() {
   const offlineTracksRef = useRef([])
   const recentOfflineIdsRef = useRef([])
   const pendingOnlineRecoveryRef = useRef(false)
+  const offlineDebounceTimerRef = useRef(null)
 
+  const playerInstanceIdRef = useRef(`player-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+  const sameDeviceDuplicateRef = useRef(false)
   const playerRef = useRef(null)
   const currentTrackRef = useRef(null)
   const queueRef = useRef([])
@@ -79,12 +83,28 @@ export default function PlayerPage() {
   const loadedVideoIdRef = useRef(null)
   const lastEndedVideoIdRef = useRef(null)
   const recentPlayedIdsRef = useRef([])
+  const completedQueueIdsRef = useRef(new Set())
   const handleTrackEndedRef = useRef(null)
   const onErrorHandlerRef = useRef(null)
   const retryCountRef = useRef(0)
+  const html5RetryCountRef = useRef(0)
+  const lastKnownPlaybackTimeRef = useRef(0)
   const bufferingSinceRef = useRef(null)
+  const bufferingRecoveryAttemptedRef = useRef(false)
+  const stablePlayTicksRef = useRef(0)
+  const nearEndTicksRef = useRef(0)
   const unstartedSinceRef = useRef(null)
   const manualPausedRef = useRef(false)
+
+  // Registrar IDs de cola ya finalizados para evitar que un fetchQueue lento vuelva a cargar la canción anterior
+  const markQueueIdCompleted = (itemId) => {
+    if (!itemId) return
+    completedQueueIdsRef.current.add(itemId)
+    if (completedQueueIdsRef.current.size > 50) {
+      const oldest = completedQueueIdsRef.current.values().next().value
+      completedQueueIdsRef.current.delete(oldest)
+    }
+  }
 
   // Mantener referencias sincronizadas con el estado actual
   useEffect(() => {
@@ -297,15 +317,40 @@ export default function PlayerPage() {
   }
 
   // Detectar automáticamente caída y regreso de internet en el navegador
+  // Con tolerancia a micro-cortes de WiFi: no corta un video que aún tiene búfer reproduciéndose
   useEffect(() => {
     const handleOffline = () => {
       setIsOnline(false)
-      if (!isOfflineModeRef.current && offlineTracksRef.current.length > 0) {
-        enterOfflineMode('📡 Sin internet: activando Respaldo Offline automático...')
+      if (offlineDebounceTimerRef.current) {
+        clearTimeout(offlineDebounceTimerRef.current)
       }
+      offlineDebounceTimerRef.current = setTimeout(() => {
+        offlineDebounceTimerRef.current = null
+        if (navigator.onLine || isOfflineModeRef.current || offlineTracksRef.current.length === 0) {
+          return
+        }
+        let ytState = -1
+        try {
+          ytState = playerRef.current?.getPlayerState?.() ?? -1
+        } catch {}
+
+        // Si YouTube sigue sonando con el búfer descargado, dejarlo continuar y cambiar solo cuando se agote o termine
+        if (ytState === 1) {
+          toast('📡 Sin internet: al agotarse o terminar este video pasará a Respaldo Offline.', {
+            id: 'offline-buffer-wait',
+            duration: 4500,
+          })
+          return
+        }
+        enterOfflineMode('📡 Sin internet: activando Respaldo Offline automático...')
+      }, 7000)
     }
 
     const handleOnline = () => {
+      if (offlineDebounceTimerRef.current) {
+        clearTimeout(offlineDebounceTimerRef.current)
+        offlineDebounceTimerRef.current = null
+      }
       setIsOnline(true)
       if (isOfflineModeRef.current) {
         pendingOnlineRecoveryRef.current = true
@@ -319,8 +364,44 @@ export default function PlayerPage() {
     window.addEventListener('offline', handleOffline)
     window.addEventListener('online', handleOnline)
     return () => {
+      if (offlineDebounceTimerRef.current) {
+        clearTimeout(offlineDebounceTimerRef.current)
+        offlineDebounceTimerRef.current = null
+      }
       window.removeEventListener('offline', handleOffline)
       window.removeEventListener('online', handleOnline)
+    }
+  }, [businessSlug])
+
+  // Detectar si abrieron otra pestaña de /player/:businessSlug en el mismo PC
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return
+    const bc = new BroadcastChannel(`tu-kva-player-tab-${businessSlug}`)
+    const myId = playerInstanceIdRef.current
+
+    bc.onmessage = (event) => {
+      const msg = event.data
+      if (!msg || msg.senderId === myId) return
+      if (msg.type === 'hello') {
+        sameDeviceDuplicateRef.current = true
+        setDuplicatePlayerWarning(true)
+        bc.postMessage({ type: 'ack', senderId: myId })
+      } else if (msg.type === 'ack') {
+        sameDeviceDuplicateRef.current = true
+        setDuplicatePlayerWarning(true)
+      } else if (msg.type === 'bye') {
+        sameDeviceDuplicateRef.current = false
+        setDuplicatePlayerWarning(false)
+      }
+    }
+
+    bc.postMessage({ type: 'hello', senderId: myId })
+
+    return () => {
+      try {
+        bc.postMessage({ type: 'bye', senderId: myId })
+        bc.close()
+      } catch {}
     }
   }, [businessSlug])
 
@@ -333,13 +414,27 @@ export default function PlayerPage() {
   }
 
   // Cargar y reproducir un video de forma segura en el reproductor de YouTube
-  const loadVideoInPlayer = (videoId) => {
+  // Si startSeconds > 0, reanuda el mismo video en el segundo exacto (recuperación de red/HTML5 sin reiniciar)
+  const loadVideoInPlayer = (videoId, startSeconds = 0) => {
     if (!videoId) return
     const idStr = String(videoId)
+    const isRecovery = startSeconds > 0 && loadedVideoIdRef.current === idStr
     loadedVideoIdRef.current = idStr
     lastEndedVideoIdRef.current = null // Permitir que este video dispare su propio fin
+    nearEndTicksRef.current = 0
+    stablePlayTicksRef.current = 0
+    if (!isRecovery) {
+      lastKnownPlaybackTimeRef.current = 0
+      bufferingRecoveryAttemptedRef.current = false
+      bufferingSinceRef.current = null
+      html5RetryCountRef.current = 0
+    }
     if (playerRef.current && typeof playerRef.current.loadVideoById === 'function') {
-      playerRef.current.loadVideoById(idStr)
+      if (startSeconds > 0) {
+        playerRef.current.loadVideoById({ videoId: idStr, startSeconds: Math.floor(startSeconds) })
+      } else {
+        playerRef.current.loadVideoById(idStr)
+      }
       playerRef.current.playVideo()
       setIsPlaying(true)
     }
@@ -437,12 +532,24 @@ export default function PlayerPage() {
       await updateQueueItem(nextItem.id, { status: 'playing' })
     } catch (error) {
       console.error('Error marcando canción como playing:', error)
+      // Reintentar una vez tras 2s para evitar desincronización con la BD si hubo micro-corte de red
+      setTimeout(() => {
+        if (currentTrackRef.current?.id === nextItem.id) {
+          updateQueueItem(nextItem.id, { status: 'playing' }).catch(() => {})
+        }
+      }, 2000)
     }
   }
 
   // 3. Avanzar automáticamente al terminar la canción (o al saltar)
   const advanceToNextOrRandom = async (isManualSkip = false) => {
     if (isTransitioningRef.current) return
+
+    // Si terminó una canción estando sin internet y hay MP3 locales, pasar limpiamente a Respaldo Offline
+    if (!isManualSkip && !navigator.onLine && offlineTracksRef.current.length > 0 && !isOfflineModeRef.current) {
+      await enterOfflineMode('📡 Sin internet: continuando con Respaldo Offline...')
+      return
+    }
 
     const activeTrack = currentTrackRef.current
     const activeVideoId = activeTrack?.songs?.provider_song_id
@@ -464,8 +571,9 @@ export default function PlayerPage() {
       }
 
       // Si la canción terminada provenía de la cola de pedidos, marcarla como played
-      // (si falla, igual se continúa para no quedar atascado)
+      // Registrar su ID localmente primero para que fetchQueue() nunca vuelva a cargarla si el PATCH falla
       if (activeTrack && !activeTrack.isFallback && activeTrack.id) {
+        markQueueIdCompleted(activeTrack.id)
         try {
           await updateQueueItem(activeTrack.id, { status: 'played' })
         } catch (err) {
@@ -594,6 +702,12 @@ export default function PlayerPage() {
 
         // Caso 1: Hay una canción marcada explícitamente como 'playing' en la BD por DJ o Mesa
         if (res.currentTrack) {
+          // Si esta canción ya la terminamos/saltamos localmente pero falló el PATCH en BD,
+          // NO interrumpir la canción actual: reintentar marcarla como 'played' en segundo plano.
+          if (completedQueueIdsRef.current.has(res.currentTrack.id)) {
+            updateQueueItem(res.currentTrack.id, { status: 'played' }).catch(() => {})
+            return
+          }
           if (activeTrack?.id !== res.currentTrack.id) {
             currentTrackRef.current = res.currentTrack
             setCurrentTrack(res.currentTrack)
@@ -673,6 +787,7 @@ export default function PlayerPage() {
       const activeTrack = currentTrackRef.current
       // 1. Guardar la canción actual si había una de la cola
       if (activeTrack && !activeTrack.isFallback && activeTrack.id) {
+        markQueueIdCompleted(activeTrack.id)
         await updateQueueItem(activeTrack.id, { status: 'played' }).catch(() => {})
       }
 
@@ -788,8 +903,11 @@ export default function PlayerPage() {
   // Reporta qué canción está sonando y recibe de vuelta cualquier comando remoto pendiente (volumen, pausa, skip)
   useEffect(() => {
     const ping = (playingState) => {
-      sendPlayerHeartbeat(businessSlug, playingState, currentTrackRef.current)
+      sendPlayerHeartbeat(businessSlug, playingState, currentTrackRef.current, playerInstanceIdRef.current)
         .then((res) => {
+          if (typeof res?.duplicatePlayerDetected === 'boolean') {
+            setDuplicatePlayerWarning(res.duplicatePlayerDetected || sameDeviceDuplicateRef.current)
+          }
           if (Array.isArray(res?.commands) && res.commands.length > 0) {
             res.commands.forEach((cmd) => executeRemoteCommand(cmd))
           }
@@ -966,7 +1084,27 @@ export default function PlayerPage() {
         return
       }
 
-      if (badId) {
+      // Código 5: Error temporal del reproductor HTML5 (decodificador / corte breve de stream).
+      // NO es bloqueo de derechos: reintentar reanudar el mismo video en el segundo exacto donde iba.
+      if (errorCode === 5 && badId && html5RetryCountRef.current < 2) {
+        html5RetryCountRef.current += 1
+        const resumeSec = Math.max(0, Math.floor(lastKnownPlaybackTimeRef.current || 0))
+        toast('Error temporal de reproducción. Reanudando video...', {
+          id: 'yt-html5-retry',
+          duration: 2500,
+        })
+        setTimeout(() => {
+          if (
+            !isOfflineModeRef.current &&
+            String(currentTrackRef.current?.songs?.provider_song_id || '') === String(badId)
+          ) {
+            loadVideoInPlayer(badId, resumeSec)
+          }
+        }, 1200)
+        return
+      }
+
+      if (badId && errorCode !== 5) {
         failedVideoIdsRef.current.add(String(badId))
         recordPlayedSongId(badId)
         // Reportar a la lista negra permanente del servidor para que no vuelva a salir en búsquedas
@@ -990,8 +1128,11 @@ export default function PlayerPage() {
 
       // Si no hay alternativa disponible o vuelve a fallar, avanzar limpiamente sin bloqueo
       retryCountRef.current = 0
+      html5RetryCountRef.current = 0
       toast.error(
-        'No se pudo reproducir este video por derechos de autor. Saltando a la siguiente...',
+        errorCode === 5
+          ? 'No se pudo recuperar el video tras varios intentos. Saltando a la siguiente...'
+          : 'No se pudo reproducir este video por derechos de autor. Saltando a la siguiente...',
         { id: 'yt-error-skip', duration: 3000 }
       )
 
@@ -1067,7 +1208,7 @@ export default function PlayerPage() {
     }
   }, [])
 
-  // 7. Watchdog de progreso, anti-buffering (>20s) y detección de Autoplay bloqueado por Chrome
+  // 7. Watchdog de progreso seguro, recuperación de buffering sin cortes y detección de Autoplay bloqueado
   useEffect(() => {
     const watchdogInterval = setInterval(() => {
       if (isOfflineModeRef.current) return
@@ -1089,33 +1230,92 @@ export default function PlayerPage() {
             ) {
               const currentTime = playerRef.current.getCurrentTime()
               const duration = playerRef.current.getDuration()
+              const playerVideoId = playerRef.current.getVideoData?.()?.video_id
+              const isMatchingVideo =
+                !playerVideoId ||
+                !loadedVideoIdRef.current ||
+                String(playerVideoId) === String(loadedVideoIdRef.current)
 
-              // Solo avanzar si la canción ya se escuchó por más de 10 segundos y llegó al final
-              if (duration > 30 && currentTime >= 10 && currentTime >= duration - 1.2) {
-                handleTrackEndedRef.current?.()
+              if (isMatchingVideo) {
+                if (Number.isFinite(currentTime) && currentTime > 0) {
+                  lastKnownPlaybackTimeRef.current = currentTime
+                  stablePlayTicksRef.current += 1
+                  // Solo resetear contadores de reintento cuando lleva al menos 8s reproduciendo estable
+                  if (stablePlayTicksRef.current >= 8) {
+                    bufferingRecoveryAttemptedRef.current = false
+                    html5RetryCountRef.current = 0
+                  }
+                }
+
+                // Validar duración real esperada para evitar cortes falsos por glitches del iframe o anuncios
+                const expectedDuration = Number(currentTrackRef.current?.songs?.duration) || 0
+                const durationLooksValid =
+                  duration > 30 && (expectedDuration <= 30 || duration >= expectedDuration * 0.75)
+
+                // Requerir 2 ticks consecutivos al final real para evitar saltos por lecturas momentáneas
+                if (durationLooksValid && currentTime >= 10 && currentTime >= duration - 1.0) {
+                  nearEndTicksRef.current += 1
+                  if (nearEndTicksRef.current >= 2) {
+                    nearEndTicksRef.current = 0
+                    handleTrackEndedRef.current?.()
+                  }
+                } else {
+                  nearEndTicksRef.current = 0
+                }
+              } else {
+                nearEndTicksRef.current = 0
               }
             }
           } else if (state === 3) {
-            // Estado 3 = BUFFERING -> Si lleva más de 20s congelado por red, saltar automáticamente
+            // Estado 3 = BUFFERING
+            nearEndTicksRef.current = 0
+            stablePlayTicksRef.current = 0
             unstartedSinceRef.current = null
             if (!bufferingSinceRef.current) {
               bufferingSinceRef.current = Date.now()
-            } else if (Date.now() - bufferingSinceRef.current > 20000) {
-              bufferingSinceRef.current = null
-              if (!navigator.onLine && offlineTracksRef.current.length > 0) {
-                enterOfflineMode('📡 Conexión perdida: activando Respaldo Offline...')
+            } else {
+              const bufferedMs = Date.now() - bufferingSinceRef.current
+
+              // Si se cayó el internet y ya se agotó el búfer del video (>4s), pasar a Respaldo Offline
+              if (!navigator.onLine && offlineTracksRef.current.length > 0 && bufferedMs > 4000) {
+                bufferingSinceRef.current = null
+                enterOfflineMode('📡 Sin internet: activando Respaldo Offline automático...')
                 return
               }
-              toast.error('Conexión lenta detectada. Pasando a la siguiente canción...', {
-                id: 'yt-buffer-skip',
-                duration: 3000,
-              })
-              isTransitioningRef.current = false
-              lastEndedVideoIdRef.current = null
-              handleTrackEndedRef.current?.()
+
+              // A los 15s de buffering: intentar reconectar el MISMO video en el segundo exacto antes de saltar
+              if (!bufferingRecoveryAttemptedRef.current && bufferedMs > 15000 && loadedVideoIdRef.current) {
+                bufferingRecoveryAttemptedRef.current = true
+                bufferingSinceRef.current = Date.now()
+                const resumeSec = Math.max(0, Math.floor(lastKnownPlaybackTimeRef.current || 0))
+                toast('Red lenta: reconectando video donde quedó...', {
+                  id: 'yt-buffer-retry',
+                  duration: 3000,
+                })
+                loadVideoInPlayer(loadedVideoIdRef.current, resumeSec)
+                return
+              }
+
+              // Solo si tras el reintento sigue congelado otros 30s (45s totales), pasar a la siguiente
+              if (bufferingRecoveryAttemptedRef.current && bufferedMs > 30000) {
+                bufferingSinceRef.current = null
+                bufferingRecoveryAttemptedRef.current = false
+                if (!navigator.onLine && offlineTracksRef.current.length > 0) {
+                  enterOfflineMode('📡 Conexión perdida: activando Respaldo Offline...')
+                  return
+                }
+                toast.error('Conexión lenta detectada. Pasando a la siguiente canción...', {
+                  id: 'yt-buffer-skip',
+                  duration: 3000,
+                })
+                isTransitioningRef.current = false
+                lastEndedVideoIdRef.current = null
+                handleTrackEndedRef.current?.()
+              }
             }
           } else if ((state === -1 || state === 5) && currentTrackRef.current && !manualPausedRef.current) {
             // Estado -1 (UNSTARTED) o 5 (CUED) por > 3.5s -> Chrome bloqueó autoplay sin interacción
+            nearEndTicksRef.current = 0
             bufferingSinceRef.current = null
             if (!unstartedSinceRef.current) {
               unstartedSinceRef.current = Date.now()
@@ -1123,6 +1323,7 @@ export default function PlayerPage() {
               setNeedsAudioUnlock(true)
             }
           } else {
+            nearEndTicksRef.current = 0
             bufferingSinceRef.current = null
           }
         }
@@ -1298,6 +1499,30 @@ export default function PlayerPage() {
           </button>
         </div>
       </header>
+
+      {/* Aviso si hay otro Reproductor abierto para el mismo bar (evita cortes entre pestañas/equipos) */}
+      {duplicatePlayerWarning && (
+        <div className="mt-4 px-4 py-3 rounded-2xl bg-amber-500/15 border border-amber-500/40 text-amber-200 flex items-center justify-between gap-3 text-xs sm:text-sm">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
+            <span>
+              <strong>Detectamos otro Reproductor abierto para este bar</strong> (en otra pestaña o dispositivo).
+              Deja abierto solo uno para evitar que las canciones se corten; en celulares usa el{' '}
+              <Link to={`/remote/${businessSlug}`} className="underline font-bold text-amber-300 hover:text-white">
+                Control Remoto
+              </Link>.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDuplicatePlayerWarning(false)}
+            className="p-1.5 rounded-lg hover:bg-white/10 text-amber-300 shrink-0"
+            title="Ocultar aviso"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Contenido Principal: Dos Columnas */}
       <main className="grid grid-cols-1 lg:grid-cols-12 gap-6 my-6 flex-1 items-start">

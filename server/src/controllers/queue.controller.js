@@ -419,11 +419,26 @@ export async function playerHeartbeat(req, res) {
 
     const business = await resolveBusinessBySlug(req.params.businessSlug)
     const businessId = business?.id || 'a1b2c3d4-0000-0000-0000-000000000001'
+    const playerId = typeof req.body?.playerId === 'string' ? req.body.playerId.slice(0, 64) : null
+    const now = Date.now()
+    const prevHb = playerHeartbeatMap.get(businessId)
+
+    // Rastrear instancias activas del Reproductor en los últimos 12s para avisar si abrieron 2 a la vez
+    const activePlayers = prevHb?.activePlayers instanceof Map ? prevHb.activePlayers : new Map()
+    for (const [pid, ts] of activePlayers.entries()) {
+      if (now - ts > 12000) activePlayers.delete(pid)
+    }
+    if (playerId) {
+      activePlayers.set(playerId, now)
+    }
+    const duplicatePlayerDetected = activePlayers.size > 1
+
     playerHeartbeatMap.set(businessId, {
-      lastSeen: Date.now(),
+      lastSeen: now,
       isPlaying,
       currentTrack: isPlaying ? sanitizedTrack : null,
       volume: typeof req.body?.volume === 'number' ? req.body.volume : undefined,
+      activePlayers,
     })
 
     // Entregar y vaciar cualquier comando remoto pendiente enviado desde el celular del dueño
@@ -435,6 +450,7 @@ export async function playerHeartbeat(req, res) {
     return res.json({
       success: true,
       playerActive: isPlaying,
+      duplicatePlayerDetected,
       commands: pendingCommands,
     })
   } catch (error) {

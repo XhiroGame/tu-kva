@@ -52,7 +52,7 @@ async function apiFetch(endpoint, options = {}) {
     // Public client without session
   }
 
-  const response = await fetch(url, {
+  let response = await fetch(url, {
     ...options,
     headers: {
       ...defaultHeaders,
@@ -60,15 +60,34 @@ async function apiFetch(endpoint, options = {}) {
     },
   })
 
+  // Si devolvió 401 por token recién expirado, intentar refrescar la sesión una vez antes de rendirse
+  if (response.status === 401 && defaultHeaders['Authorization']) {
+    try {
+      const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession()
+      if (!refreshErr && refreshed?.session?.access_token) {
+        defaultHeaders['Authorization'] = `Bearer ${refreshed.session.access_token}`
+        response = await fetch(url, {
+          ...options,
+          headers: {
+            ...defaultHeaders,
+            ...options.headers,
+          },
+        })
+      }
+    } catch {
+      // Si el refresco falló por red temporal, no cerrar sesión bruscamente
+    }
+  }
+
   const data = await response.json()
 
   if (!response.ok) {
-    // Si la sesión expiró en rutas protegidas, cerrar sesión limpiamente para redirigir al login
+    // Si la sesión realmente expiró en rutas de administración, cerrar sesión limpiamente.
+    // En /player NO cerrar sesión por un 401 aislado (ej. fallo temporal de red en heartbeat) para no cortar la música.
     if (
       response.status === 401 &&
       typeof window !== 'undefined' &&
       (window.location.pathname.startsWith('/admin') ||
-        window.location.pathname.startsWith('/player') ||
         window.location.pathname.startsWith('/superadmin'))
     ) {
       supabase.auth.signOut().catch(() => {})
@@ -140,11 +159,12 @@ export const getQueue = (businessSlug, options = {}) => {
  * Reporta al backend que el reproductor central está activo/sonando
  * e incluye la canción actual (incluyendo canciones aleatorias/ambientales) para mostrarla en las mesas
  */
-export const sendPlayerHeartbeat = (businessSlug, isPlaying, currentTrack = null) =>
+export const sendPlayerHeartbeat = (businessSlug, isPlaying, currentTrack = null, playerId = null) =>
   apiFetch(`/queue/${businessSlug}/heartbeat`, {
     method: 'POST',
     body: JSON.stringify({
       isPlaying: Boolean(isPlaying),
+      playerId: playerId || undefined,
       currentTrack: currentTrack
         ? {
             id: currentTrack.id,
