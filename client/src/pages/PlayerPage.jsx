@@ -5,7 +5,7 @@ import {
   MonitorSpeaker, Users, Disc3, Radio, RefreshCw,
   Search, Plus, Zap, X, Loader2, LayoutDashboard, Trash2, GripVertical,
   WifiOff, Wifi, HardDrive, Upload, Music,
-  Copy, Check, ExternalLink, TrendingUp, AlertTriangle
+  Copy, Check, ExternalLink, TrendingUp, AlertTriangle, AudioWaveform
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
@@ -65,6 +65,14 @@ export default function PlayerPage() {
   const [isLoadingTopSongs, setIsLoadingTopSongs] = useState(false)
   const [copiedTopList, setCopiedTopList] = useState(false)
   const [duplicatePlayerWarning, setDuplicatePlayerWarning] = useState(false)
+  const [activeDeck, setActiveDeck] = useState('A')
+  const [crossfadeEnabled, setCrossfadeEnabled] = useState(true)
+  const [isCrossfading, setIsCrossfading] = useState(false)
+
+  // Parámetros de mezcla DJ (precarga anticipada + crossfade suave para eliminar silencios entre videos)
+  const CROSSFADE_PRELOAD_BEFORE_SEC = 18
+  const CROSSFADE_TRIGGER_BEFORE_SEC = 6
+  const CROSSFADE_DURATION_MS = 4500
 
   const offlineAudioRef = useRef(null)
   const offlineObjectUrlRef = useRef(null)
@@ -76,7 +84,20 @@ export default function PlayerPage() {
 
   const playerInstanceIdRef = useRef(`player-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
   const sameDeviceDuplicateRef = useRef(false)
+  const playersRef = useRef({ A: null, B: null })
+  const deckReadyRef = useRef({ A: false, B: false })
+  const activeDeckRef = useRef('A')
   const playerRef = useRef(null)
+  const crossfadeEnabledRef = useRef(true)
+  const isMutedRef = useRef(false)
+  const preloadedNextTrackRef = useRef(null)
+  const isFetchingPreloadRef = useRef(false)
+  const standbyStateRef = useRef('idle') // 'idle' | 'prebuffering' | 'ready' | 'starting' | 'fading'
+  const crossfadeIntervalRef = useRef(null)
+  const crossfadeTimeoutRef = useRef(null)
+  const crossfadeContextRef = useRef(null)
+  const onDeckStateChangeRef = useRef(null)
+  const onDeckErrorRef = useRef(null)
   const currentTrackRef = useRef(null)
   const queueRef = useRef([])
   const isTransitioningRef = useRef(false)
@@ -96,6 +117,10 @@ export default function PlayerPage() {
   const unstartedSinceRef = useRef(null)
   const manualPausedRef = useRef(false)
 
+  const getStandbyDeckKey = (deck = activeDeckRef.current) => (deck === 'A' ? 'B' : 'A')
+  const getActivePlayer = () => playersRef.current[activeDeckRef.current] || playerRef.current
+  const getStandbyPlayer = () => playersRef.current[getStandbyDeckKey()]
+
   // Registrar IDs de cola ya finalizados para evitar que un fetchQueue lento vuelva a cargar la canción anterior
   const markQueueIdCompleted = (itemId) => {
     if (!itemId) return
@@ -105,6 +130,65 @@ export default function PlayerPage() {
       completedQueueIdsRef.current.delete(oldest)
     }
   }
+
+  // Detener cualquier crossfade en curso y dejar limpio el deck de reserva
+  const cancelCrossfadeAndResetStandby = (keepPreload = false) => {
+    if (crossfadeIntervalRef.current) {
+      clearInterval(crossfadeIntervalRef.current)
+      crossfadeIntervalRef.current = null
+    }
+    if (crossfadeTimeoutRef.current) {
+      clearTimeout(crossfadeTimeoutRef.current)
+      crossfadeTimeoutRef.current = null
+    }
+    crossfadeContextRef.current = null
+    setIsCrossfading(false)
+
+    const activePlayer = getActivePlayer()
+    if (activePlayer && typeof activePlayer.setVolume === 'function') {
+      try {
+        if (isMutedRef.current) {
+          activePlayer.mute?.()
+        } else {
+          activePlayer.unMute?.()
+          activePlayer.setVolume(volumeRef.current)
+        }
+      } catch {}
+    }
+
+    if (!keepPreload) {
+      const standbyPlayer = getStandbyPlayer()
+      if (standbyPlayer) {
+        try {
+          standbyPlayer.pauseVideo?.()
+          standbyPlayer.mute?.()
+          standbyPlayer.setVolume?.(0)
+        } catch {}
+      }
+      preloadedNextTrackRef.current = null
+      standbyStateRef.current = 'idle'
+      isFetchingPreloadRef.current = false
+    }
+  }
+
+  // Mantener referencias sincronizadas con el estado actual
+  useEffect(() => {
+    crossfadeEnabledRef.current = crossfadeEnabled
+    if (!crossfadeEnabled && standbyStateRef.current !== 'fading') {
+      cancelCrossfadeAndResetStandby(false)
+    }
+  }, [crossfadeEnabled])
+
+  useEffect(() => {
+    isMutedRef.current = isMuted
+  }, [isMuted])
+
+  useEffect(() => {
+    return () => {
+      if (crossfadeIntervalRef.current) clearInterval(crossfadeIntervalRef.current)
+      if (crossfadeTimeoutRef.current) clearTimeout(crossfadeTimeoutRef.current)
+    }
+  }, [])
 
   // Mantener referencias sincronizadas con el estado actual
   useEffect(() => {
@@ -170,9 +254,11 @@ export default function PlayerPage() {
     if (!objectUrl) return false
     offlineObjectUrlRef.current = objectUrl
 
-    // Pausar YouTube silenciosamente mientras suena el respaldo local
+    // Pausar ambos decks de YouTube silenciosamente mientras suena el respaldo local
+    cancelCrossfadeAndResetStandby(false)
     try {
-      playerRef.current?.pauseVideo?.()
+      playersRef.current.A?.pauseVideo?.()
+      playersRef.current.B?.pauseVideo?.()
     } catch {}
 
     const offlineTrackObj = {
@@ -413,12 +499,15 @@ export default function PlayerPage() {
     recentPlayedIdsRef.current = [idStr, ...filtered].slice(0, 15)
   }
 
-  // Cargar y reproducir un video de forma segura en el reproductor de YouTube
+  // Cargar y reproducir un video de forma segura en el deck activo de YouTube
   // Si startSeconds > 0, reanuda el mismo video en el segundo exacto (recuperación de red/HTML5 sin reiniciar)
   const loadVideoInPlayer = (videoId, startSeconds = 0) => {
     if (!videoId) return
     const idStr = String(videoId)
     const isRecovery = startSeconds > 0 && loadedVideoIdRef.current === idStr
+    if (!isRecovery) {
+      cancelCrossfadeAndResetStandby(false)
+    }
     loadedVideoIdRef.current = idStr
     lastEndedVideoIdRef.current = null // Permitir que este video dispare su propio fin
     nearEndTicksRef.current = 0
@@ -429,15 +518,350 @@ export default function PlayerPage() {
       bufferingSinceRef.current = null
       html5RetryCountRef.current = 0
     }
-    if (playerRef.current && typeof playerRef.current.loadVideoById === 'function') {
-      if (startSeconds > 0) {
-        playerRef.current.loadVideoById({ videoId: idStr, startSeconds: Math.floor(startSeconds) })
+    const activePlayer = getActivePlayer()
+    playerRef.current = activePlayer
+    if (activePlayer && typeof activePlayer.loadVideoById === 'function') {
+      if (!isMutedRef.current) {
+        activePlayer.unMute?.()
+        activePlayer.setVolume?.(volumeRef.current)
       } else {
-        playerRef.current.loadVideoById(idStr)
+        activePlayer.mute?.()
       }
-      playerRef.current.playVideo()
+      if (startSeconds > 0) {
+        activePlayer.loadVideoById({ videoId: idStr, startSeconds: Math.floor(startSeconds) })
+      } else {
+        activePlayer.loadVideoById(idStr)
+      }
+      activePlayer.playVideo()
       setIsPlaying(true)
     }
+  }
+
+  // Obtener una canción candidata de las más sonadas del bar (sin reproducirla aún)
+  const fetchAmbientCandidateTrack = async () => {
+    try {
+      const currentVid = currentTrackRef.current?.songs?.provider_song_id
+      const excludeList = Array.from(
+        new Set([...recentPlayedIdsRef.current, ...(currentVid ? [String(currentVid)] : [])])
+      )
+      let songs = []
+      let style = ''
+      try {
+        const fallbackRes = await getSmartFallback(businessSlug, excludeList)
+        songs = fallbackRes?.data || []
+        style = fallbackRes?.detectedStyle || ''
+      } catch (err) {
+        console.warn('Smart fallback falló, usando búsqueda de respaldo:', err)
+      }
+
+      if (songs.length === 0) {
+        const searchRes = await searchSongs('exitos populares canciones', { limit: 20 })
+        songs = (searchRes?.data || []).filter(
+          (s) => !excludeList.includes(String(s.provider_song_id))
+        )
+        if (songs.length === 0) songs = searchRes?.data || []
+      }
+
+      const validSongs = songs.filter((s) => {
+        const sid = String(s.provider_song_id || '')
+        return sid && sid !== String(currentVid || '') && !failedVideoIdsRef.current.has(sid)
+      })
+      const pool = validSongs.length > 0 ? validSongs : songs
+      if (pool.length === 0) return null
+
+      const randomSong = pool[Math.floor(Math.random() * pool.length)]
+      if (style) {
+        setAmbientGenre(style)
+      }
+
+      return {
+        id: `ambient-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        isFallback: true,
+        playCount: randomSong.play_count || null,
+        songs: {
+          provider_song_id: randomSong.provider_song_id,
+          title: randomSong.title,
+          artist: randomSong.artist,
+          thumbnail_url: randomSong.thumbnail_url,
+          duration: randomSong.duration,
+        },
+        tables: {
+          table_name: randomSong.play_count
+            ? `Más sonadas (${randomSong.play_count}x)`
+            : 'Canciones más sonadas',
+        },
+      }
+    } catch (error) {
+      console.warn('Error buscando canción aleatoria de las más sonadas:', error)
+      return null
+    }
+  }
+
+  // Invalidar precarga en standby si cambió la primera canción de la fila (nuevo pedido, reorden o eliminación)
+  const invalidatePreloadIfStale = (pendingList) => {
+    if (standbyStateRef.current === 'starting' || standbyStateRef.current === 'fading') return
+    const preloaded = preloadedNextTrackRef.current
+    if (!preloaded) return
+
+    const validPending = (pendingList || []).filter(
+      (i) => i.id !== currentTrackRef.current?.id && !completedQueueIdsRef.current.has(i.id)
+    )
+    const nextExpected = validPending[0] || null
+
+    const isStale = nextExpected
+      ? preloaded.isFallback || preloaded.id !== nextExpected.id
+      : !preloaded.isFallback
+
+    if (isStale) {
+      const standbyPlayer = getStandbyPlayer()
+      if (standbyPlayer) {
+        try {
+          standbyPlayer.pauseVideo?.()
+          standbyPlayer.mute?.()
+          standbyPlayer.setVolume?.(0)
+        } catch {}
+      }
+      preloadedNextTrackRef.current = null
+      standbyStateRef.current = 'idle'
+    }
+  }
+
+  // Precargar y pre-bufferear en silencio la siguiente canción en el deck de reserva (~18s antes de terminar)
+  const preloadNextTrackOnStandby = async () => {
+    if (
+      isOfflineModeRef.current ||
+      !navigator.onLine ||
+      isTransitioningRef.current ||
+      isFetchingPreloadRef.current ||
+      standbyStateRef.current !== 'idle'
+    ) {
+      return
+    }
+
+    const standbyDeck = getStandbyDeckKey()
+    const standbyPlayer = playersRef.current[standbyDeck]
+    if (!deckReadyRef.current[standbyDeck] || !standbyPlayer?.loadVideoById) return
+
+    isFetchingPreloadRef.current = true
+    try {
+      const validPending = (queueRef.current || []).filter(
+        (i) => i.id !== currentTrackRef.current?.id && !completedQueueIdsRef.current.has(i.id)
+      )
+      const candidate = validPending.length > 0 ? validPending[0] : await fetchAmbientCandidateTrack()
+
+      // Revalidar estado tras la espera asíncrona
+      if (
+        !candidate?.songs?.provider_song_id ||
+        isOfflineModeRef.current ||
+        isTransitioningRef.current ||
+        standbyStateRef.current !== 'idle'
+      ) {
+        return
+      }
+
+      const candidateVid = String(candidate.songs.provider_song_id)
+      if (candidateVid === String(loadedVideoIdRef.current || '')) return
+
+      preloadedNextTrackRef.current = candidate
+      standbyStateRef.current = 'prebuffering'
+      try {
+        standbyPlayer.mute?.()
+        standbyPlayer.setVolume?.(0)
+        standbyPlayer.loadVideoById(candidateVid)
+        standbyPlayer.playVideo?.()
+      } catch (err) {
+        console.warn('Error precargando siguiente video en deck standby:', err)
+        preloadedNextTrackRef.current = null
+        standbyStateRef.current = 'idle'
+      }
+    } finally {
+      isFetchingPreloadRef.current = false
+    }
+  }
+
+  // Ejecutar la curva suave de volumen (crossfade DJ) y completar el cambio de deck sin silencio
+  const commitCrossfadeVolumeRamp = (ctx, outgoingAlreadyEnded = false) => {
+    if (!ctx) return
+    if (standbyStateRef.current === 'fading') return
+
+    if (crossfadeTimeoutRef.current) {
+      clearTimeout(crossfadeTimeoutRef.current)
+      crossfadeTimeoutRef.current = null
+    }
+    if (crossfadeIntervalRef.current) {
+      clearInterval(crossfadeIntervalRef.current)
+      crossfadeIntervalRef.current = null
+    }
+
+    const outgoingPlayer = playersRef.current[ctx.outgoingDeck]
+    const incomingPlayer = playersRef.current[ctx.incomingDeck]
+    const incomingTrack = ctx.incomingTrack
+    const outgoingTrack = ctx.outgoingTrack
+    const incomingVid = String(incomingTrack?.songs?.provider_song_id || '')
+
+    standbyStateRef.current = 'fading'
+    setIsCrossfading(!outgoingAlreadyEnded)
+
+    // Intercambiar deck activo inmediatamente (transición visual suave por CSS opacity)
+    activeDeckRef.current = ctx.incomingDeck
+    playerRef.current = incomingPlayer
+    setActiveDeck(ctx.incomingDeck)
+
+    loadedVideoIdRef.current = incomingVid
+    lastEndedVideoIdRef.current = null
+    lastKnownPlaybackTimeRef.current = 0
+    bufferingSinceRef.current = null
+    bufferingRecoveryAttemptedRef.current = false
+    html5RetryCountRef.current = 0
+    nearEndTicksRef.current = 0
+    stablePlayTicksRef.current = 0
+    preloadedNextTrackRef.current = null
+
+    recordPlayedSongId(incomingVid)
+    currentTrackRef.current = incomingTrack
+    setCurrentTrack(incomingTrack)
+    if (!incomingTrack.isFallback) {
+      setQueue((prev) => prev.filter((item) => item.id !== incomingTrack.id))
+    }
+    setIsPlaying(true)
+
+    // Actualizar base de datos en segundo plano (NUNCA bloquea el audio)
+    if (outgoingTrack && !outgoingTrack.isFallback && outgoingTrack.id) {
+      markQueueIdCompleted(outgoingTrack.id)
+      updateQueueItem(outgoingTrack.id, { status: 'played' }).catch(() => {})
+    }
+    if (incomingTrack && !incomingTrack.isFallback && incomingTrack.id) {
+      updateQueueItem(incomingTrack.id, { status: 'playing' }).catch(() => {
+        setTimeout(() => {
+          if (currentTrackRef.current?.id === incomingTrack.id) {
+            updateQueueItem(incomingTrack.id, { status: 'playing' }).catch(() => {})
+          }
+        }, 2000)
+      })
+    }
+
+    const finishSwap = () => {
+      if (crossfadeIntervalRef.current) {
+        clearInterval(crossfadeIntervalRef.current)
+        crossfadeIntervalRef.current = null
+      }
+      try {
+        outgoingPlayer?.pauseVideo?.()
+        outgoingPlayer?.mute?.()
+        outgoingPlayer?.setVolume?.(0)
+      } catch {}
+      try {
+        if (isMutedRef.current) {
+          incomingPlayer?.mute?.()
+          incomingPlayer?.setVolume?.(0)
+        } else {
+          incomingPlayer?.unMute?.()
+          incomingPlayer?.setVolume?.(volumeRef.current)
+        }
+      } catch {}
+      standbyStateRef.current = 'idle'
+      crossfadeContextRef.current = null
+      setIsCrossfading(false)
+      setTimeout(() => {
+        isTransitioningRef.current = false
+      }, 1200)
+    }
+
+    if (outgoingAlreadyEnded) {
+      try {
+        if (!isMutedRef.current) {
+          incomingPlayer?.unMute?.()
+          incomingPlayer?.setVolume?.(volumeRef.current)
+        }
+        incomingPlayer?.playVideo?.()
+      } catch {}
+      finishSwap()
+      return
+    }
+
+    // Curva de mezcla DJ de potencia constante (4.5s): baja suavemente la saliente mientras sube la entrante
+    const startedAt = Date.now()
+    crossfadeIntervalRef.current = setInterval(() => {
+      const elapsed = Date.now() - startedAt
+      const progress = Math.min(1, elapsed / CROSSFADE_DURATION_MS)
+      const targetVol = isMutedRef.current ? 0 : volumeRef.current
+
+      const outVol = Math.round(targetVol * Math.cos(progress * Math.PI * 0.5))
+      const inVol = Math.round(targetVol * Math.sin(progress * Math.PI * 0.5))
+
+      try {
+        outgoingPlayer?.setVolume?.(outVol)
+        if (!isMutedRef.current) {
+          incomingPlayer?.unMute?.()
+          incomingPlayer?.setVolume?.(inVol)
+        }
+      } catch {}
+
+      if (progress >= 1) {
+        finishSwap()
+      }
+    }, 100)
+  }
+
+  // Iniciar la entrada anticipada del siguiente video pre-cargado (~6s antes de terminar la canción actual)
+  const startCrossfadeToPreloaded = () => {
+    const nextTrack = preloadedNextTrackRef.current
+    if (
+      !nextTrack?.songs?.provider_song_id ||
+      isTransitioningRef.current ||
+      isOfflineModeRef.current ||
+      (standbyStateRef.current !== 'ready' && standbyStateRef.current !== 'prebuffering')
+    ) {
+      return false
+    }
+
+    const outgoingDeck = activeDeckRef.current
+    const incomingDeck = getStandbyDeckKey(outgoingDeck)
+    const incomingPlayer = playersRef.current[incomingDeck]
+    if (!incomingPlayer) return false
+
+    isTransitioningRef.current = true
+    standbyStateRef.current = 'starting'
+
+    const ctx = {
+      outgoingDeck,
+      incomingDeck,
+      outgoingTrack: currentTrackRef.current,
+      incomingTrack: nextTrack,
+    }
+    crossfadeContextRef.current = ctx
+
+    try {
+      incomingPlayer.setVolume?.(0)
+      if (isMutedRef.current) {
+        incomingPlayer.mute?.()
+      } else {
+        incomingPlayer.unMute?.()
+      }
+      incomingPlayer.seekTo?.(0, true)
+      incomingPlayer.playVideo?.()
+
+      // Si el deck de reserva ya estaba en estado PLAYING (1), comenzar la mezcla de inmediato
+      if (incomingPlayer.getPlayerState?.() === 1) {
+        commitCrossfadeVolumeRamp(ctx, false)
+        return true
+      }
+    } catch (err) {
+      console.warn('Error iniciando crossfade:', err)
+      cancelCrossfadeAndResetStandby(false)
+      isTransitioningRef.current = false
+      return false
+    }
+
+    // Seguridad: si en 6s el deck entrante no logró arrancar, cancelar y dejar que el flujo normal avance
+    crossfadeTimeoutRef.current = setTimeout(() => {
+      if (standbyStateRef.current === 'starting' && crossfadeContextRef.current === ctx) {
+        cancelCrossfadeAndResetStandby(false)
+        isTransitioningRef.current = false
+      }
+    }, 6000)
+
+    return true
   }
 
   // Asegurar que cuando el reproductor esté listo se cargue el video actual (solo modo online)
@@ -451,60 +875,13 @@ export default function PlayerPage() {
 
   // Reproducir una canción aleatoria de las MÁS SONADAS del bar cuando la lista está vacía
   const playSmartAmbientTrack = async () => {
-    try {
-      let songs = []
-      let style = ''
-      try {
-        const fallbackRes = await getSmartFallback(businessSlug, recentPlayedIdsRef.current)
-        songs = fallbackRes?.data || []
-        style = fallbackRes?.detectedStyle || ''
-      } catch (err) {
-        console.warn('Smart fallback falló, usando búsqueda de respaldo:', err)
-      }
-
-      // Respaldo: si no hay resultados, buscar éxitos populares directamente
-      if (songs.length === 0) {
-        const searchRes = await searchSongs('exitos populares canciones', { limit: 20 })
-        songs = (searchRes?.data || []).filter(
-          (s) => !recentPlayedIdsRef.current.includes(String(s.provider_song_id))
-        )
-        if (songs.length === 0) songs = searchRes?.data || []
-      }
-
-      if (songs.length > 0) {
-        const randomSong = songs[Math.floor(Math.random() * songs.length)]
-
-        if (style) {
-          setAmbientGenre(style)
-        }
-
-        recordPlayedSongId(randomSong.provider_song_id)
-
-        const ambientTrack = {
-          id: `ambient-${Date.now()}`,
-          isFallback: true,
-          playCount: randomSong.play_count || null,
-          songs: {
-            provider_song_id: randomSong.provider_song_id,
-            title: randomSong.title,
-            artist: randomSong.artist,
-            thumbnail_url: randomSong.thumbnail_url,
-            duration: randomSong.duration,
-          },
-          tables: {
-            table_name: randomSong.play_count
-              ? `Más sonadas (${randomSong.play_count}x)`
-              : 'Canciones más sonadas',
-          },
-        }
-
-        currentTrackRef.current = ambientTrack
-        setCurrentTrack(ambientTrack)
-        setIsPlaying(true)
-        loadVideoInPlayer(randomSong.provider_song_id)
-      }
-    } catch (error) {
-      console.warn('Error cargando canción aleatoria de las más sonadas:', error)
+    const ambientTrack = await fetchAmbientCandidateTrack()
+    if (ambientTrack) {
+      recordPlayedSongId(ambientTrack.songs.provider_song_id)
+      currentTrackRef.current = ambientTrack
+      setCurrentTrack(ambientTrack)
+      setIsPlaying(true)
+      loadVideoInPlayer(ambientTrack.songs.provider_song_id)
     }
   }
 
@@ -541,8 +918,18 @@ export default function PlayerPage() {
     }
   }
 
-  // 3. Avanzar automáticamente al terminar la canción (o al saltar)
+  // 3. Avanzar automáticamente al terminar la canción (o al saltar) — optimizado para cero demoras
   const advanceToNextOrRandom = async (isManualSkip = false) => {
+    // Si la canción saliente terminó mientras la entrante ya estaba arrancando el crossfade, completar el cambio al instante
+    if (!isManualSkip && standbyStateRef.current === 'starting' && crossfadeContextRef.current) {
+      commitCrossfadeVolumeRamp(crossfadeContextRef.current, true)
+      return
+    }
+    if (isManualSkip && (standbyStateRef.current === 'starting' || standbyStateRef.current === 'fading')) {
+      cancelCrossfadeAndResetStandby(false)
+      isTransitioningRef.current = false
+    }
+
     if (isTransitioningRef.current) return
 
     // Si terminó una canción estando sin internet y hay MP3 locales, pasar limpiamente a Respaldo Offline
@@ -559,6 +946,41 @@ export default function PlayerPage() {
       return
     }
 
+    // Camino ultrarrápido: si ya teníamos el siguiente video pre-buffereado en el deck de reserva, pasar al instante (<150ms)
+    const validLocalQueue = (queueRef.current || []).filter(
+      (i) => i.id !== activeTrack?.id && !completedQueueIdsRef.current.has(i.id)
+    )
+    const preloaded = preloadedNextTrackRef.current
+    const preloadedMatches =
+      preloaded &&
+      (standbyStateRef.current === 'ready' || standbyStateRef.current === 'prebuffering') &&
+      (validLocalQueue.length > 0
+        ? !preloaded.isFallback && preloaded.id === validLocalQueue[0].id
+        : preloaded.isFallback)
+
+    if (preloadedMatches) {
+      isTransitioningRef.current = true
+      if (isManualSkip && activeTrack && !activeTrack.isFallback) {
+        toast.success('Pasando a la siguiente canción')
+      }
+      const outgoingDeck = activeDeckRef.current
+      const incomingDeck = getStandbyDeckKey(outgoingDeck)
+      const incomingPlayer = playersRef.current[incomingDeck]
+      try {
+        incomingPlayer?.seekTo?.(0, true)
+      } catch {}
+      commitCrossfadeVolumeRamp(
+        {
+          outgoingDeck,
+          incomingDeck,
+          outgoingTrack: activeTrack,
+          incomingTrack: preloaded,
+        },
+        true
+      )
+      return
+    }
+
     isTransitioningRef.current = true
     if (activeVideoId) {
       lastEndedVideoIdRef.current = activeVideoId
@@ -570,32 +992,36 @@ export default function PlayerPage() {
         recordPlayedSongId(activeVideoId)
       }
 
-      // Si la canción terminada provenía de la cola de pedidos, marcarla como played
-      // Registrar su ID localmente primero para que fetchQueue() nunca vuelva a cargarla si el PATCH falla
+      // Marcar la canción saliente como 'played' EN SEGUNDO PLANO (sin esperar el HTTP para arrancar la siguiente)
       if (activeTrack && !activeTrack.isFallback && activeTrack.id) {
         markQueueIdCompleted(activeTrack.id)
-        try {
-          await updateQueueItem(activeTrack.id, { status: 'played' })
-        } catch (err) {
+        updateQueueItem(activeTrack.id, { status: 'played' }).catch((err) => {
           console.warn('No se pudo marcar como reproducida:', err)
-        }
+        })
         if (isManualSkip) toast.success('Pasando a la siguiente canción')
       }
 
-      // Consultar la lista actualizada en base de datos
-      let freshQueue = []
-      try {
-        const res = await getQueue(businessSlug, { role: 'player' })
-        freshQueue = (res?.queue || []).filter((i) => i.id !== activeTrack?.id)
-        setQueue(freshQueue)
-      } catch (err) {
-        console.warn('No se pudo consultar la cola:', err)
-      }
-
-      if (freshQueue.length > 0) {
-        await playNextTrack(freshQueue[0])
+      // Si ya tenemos fila local en tiempo real, reproducir de inmediato sin esperar otro GET al servidor
+      if (validLocalQueue.length > 0) {
+        await playNextTrack(validLocalQueue[0])
       } else {
-        await playSmartAmbientTrack()
+        // Solo consultar el servidor si la fila local está vacía
+        let freshQueue = []
+        try {
+          const res = await getQueue(businessSlug, { role: 'player' })
+          freshQueue = (res?.queue || []).filter(
+            (i) => i.id !== activeTrack?.id && !completedQueueIdsRef.current.has(i.id)
+          )
+          setQueue(freshQueue)
+        } catch (err) {
+          console.warn('No se pudo consultar la cola:', err)
+        }
+
+        if (freshQueue.length > 0) {
+          await playNextTrack(freshQueue[0])
+        } else {
+          await playSmartAmbientTrack()
+        }
       }
 
       // Verificar que realmente cambió la canción
@@ -613,7 +1039,7 @@ export default function PlayerPage() {
       } else {
         setTimeout(() => {
           isTransitioningRef.current = false
-        }, 2500)
+        }, 2000)
       }
     }
   }
@@ -643,7 +1069,10 @@ export default function PlayerPage() {
   const handleRemoveFromQueue = async (itemId, songTitle) => {
     try {
       await removeFromQueue(itemId)
-      setQueue((prev) => prev.filter((item) => item.id !== itemId))
+      const nextList = queueRef.current.filter((item) => item.id !== itemId)
+      setQueue(nextList)
+      queueRef.current = nextList
+      invalidatePreloadIfStale(nextList)
       toast.success(songTitle ? `"${songTitle}" eliminada de la fila` : 'Canción eliminada de la fila')
     } catch (error) {
       toast.error(error.message || 'No se pudo eliminar la canción')
@@ -666,6 +1095,7 @@ export default function PlayerPage() {
     // Actualización optimista inmediata
     setQueue(updatedQueue)
     queueRef.current = updatedQueue
+    invalidatePreloadIfStale(updatedQueue)
     setDraggedIndex(null)
     setDragOverIndex(null)
 
@@ -694,6 +1124,8 @@ export default function PlayerPage() {
         }
         const pendingList = res.queue || []
         setQueue(pendingList)
+        queueRef.current = pendingList
+        invalidatePreloadIfStale(pendingList)
 
         // Si el Respaldo Offline está activo, no interrumpir el audio local con YouTube
         if (isOfflineModeRef.current) return
@@ -947,15 +1379,21 @@ export default function PlayerPage() {
       offlineAudioRef.current.volume = clamped / 100
       offlineAudioRef.current.muted = clamped === 0
     }
-    if (playerRef.current && typeof playerRef.current.setVolume === 'function') {
+    const activePlayer = getActivePlayer()
+    if (activePlayer && typeof activePlayer.setVolume === 'function') {
       if (clamped === 0) {
-        playerRef.current.setVolume(0)
-        playerRef.current.mute?.()
+        activePlayer.setVolume(0)
+        activePlayer.mute?.()
+        isMutedRef.current = true
         setIsMuted(true)
       } else {
-        playerRef.current.unMute?.()
-        playerRef.current.setVolume(clamped)
+        isMutedRef.current = false
         setIsMuted(false)
+        // Si no estamos en medio del ramp del crossfade, aplicar volumen de inmediato al deck activo
+        if (standbyStateRef.current !== 'fading') {
+          activePlayer.unMute?.()
+          activePlayer.setVolume(clamped)
+        }
       }
     }
   }
@@ -1146,7 +1584,97 @@ export default function PlayerPage() {
     }
   })
 
-  // 6. Cargar API de YouTube
+  // Manejadores unificados para Deck A y Deck B (siempre con closures frescos)
+  useEffect(() => {
+    onDeckStateChangeRef.current = (deckKey, event) => {
+      const state = event.data
+
+      // Eventos del deck de reserva (standby): controla precarga silenciosa e inicio del crossfade
+      if (deckKey !== activeDeckRef.current) {
+        const standbyPlayer = playersRef.current[deckKey]
+        if (standbyStateRef.current === 'prebuffering' && state === 1) {
+          // Ya está 100% buffereado en RAM: pausar en el segundo 0 en silencio absoluto listo para entrar al instante
+          try {
+            standbyPlayer?.mute?.()
+            standbyPlayer?.setVolume?.(0)
+            standbyPlayer?.seekTo?.(0, true)
+            standbyPlayer?.pauseVideo?.()
+          } catch {}
+          standbyStateRef.current = 'ready'
+        } else if (standbyStateRef.current === 'ready' && state === 1) {
+          // Si seekTo(0) reanudó brevemente el deck en espera, volver a pausarlo en silencio
+          try {
+            standbyPlayer?.mute?.()
+            standbyPlayer?.setVolume?.(0)
+            standbyPlayer?.pauseVideo?.()
+          } catch {}
+        } else if (
+          standbyStateRef.current === 'starting' &&
+          state === 1 &&
+          crossfadeContextRef.current?.incomingDeck === deckKey
+        ) {
+          // El siguiente video arrancó: comenzar el crossfade suave de volumen ahora mismo
+          commitCrossfadeVolumeRamp(crossfadeContextRef.current, false)
+        }
+        return
+      }
+
+      // Eventos del deck ACTIVO principal
+      if (state === 0) {
+        // 0 = YT.PlayerState.ENDED -> La canción terminó por completo
+        retryCountRef.current = 0
+        handleTrackEndedRef.current?.()
+      } else if (state === 1) {
+        retryCountRef.current = 0
+        setIsPlaying(true)
+        const activePlayer = playersRef.current[deckKey]
+        if (
+          activePlayer &&
+          typeof activePlayer.setVolume === 'function' &&
+          standbyStateRef.current !== 'fading'
+        ) {
+          if (isMutedRef.current) {
+            activePlayer.mute?.()
+          } else {
+            activePlayer.unMute?.()
+            activePlayer.setVolume(volumeRef.current)
+          }
+        }
+      } else if (state === 2) {
+        if (standbyStateRef.current !== 'fading') {
+          setIsPlaying(false)
+        }
+      }
+    }
+
+    onDeckErrorRef.current = (deckKey, event) => {
+      // Si falló el video que estábamos precargando en el deck de reserva, limpiarlo silenciosamente sin tocar el que suena
+      if (deckKey !== activeDeckRef.current) {
+        const errorCode = event.data
+        const preloaded = preloadedNextTrackRef.current
+        const preVid = preloaded?.songs?.provider_song_id
+
+        if (preVid && errorCode !== 5) {
+          failedVideoIdsRef.current.add(String(preVid))
+          if (errorCode === 150 || errorCode === 101 || errorCode === 100) {
+            reportBlockedSong(preVid, errorCode).catch(() => {})
+          }
+        }
+
+        const wasStarting = standbyStateRef.current === 'starting'
+        cancelCrossfadeAndResetStandby(false)
+        if (wasStarting) {
+          isTransitioningRef.current = false
+        }
+        return
+      }
+
+      // Error en el deck ACTIVO: delegar al manejador principal con reintentos / alternativa
+      onErrorHandlerRef.current?.(event)
+    }
+  })
+
+  // 6. Cargar API de YouTube (Doble Deck A/B para precarga y crossfade DJ sin silencios)
   useEffect(() => {
     if (!window.YT) {
       const tag = document.createElement('script')
@@ -1154,22 +1682,18 @@ export default function PlayerPage() {
       const firstScriptTag = document.getElementsByTagName('script')[0]
       firstScriptTag.parentNode.insertBefore(tag, firstScriptTag)
 
-      window.onYouTubeIframeAPIReady = initPlayer
+      window.onYouTubeIframeAPIReady = initPlayers
     } else if (window.YT && window.YT.Player) {
-      initPlayer()
+      initPlayers()
     }
 
-    function initPlayer() {
-      if (playerRef.current) return
-
-      const initialVideoId = currentTrackRef.current?.songs?.provider_song_id || ''
-
-      playerRef.current = new window.YT.Player('yt-player-container', {
+    function createDeckPlayer(deckKey, elementId, initialVideoId) {
+      return new window.YT.Player(elementId, {
         height: '100%',
         width: '100%',
         videoId: initialVideoId,
         playerVars: {
-          autoplay: 1,
+          autoplay: deckKey === 'A' ? 1 : 0,
           controls: 1,
           rel: 0,
           modestbranding: 1,
@@ -1179,44 +1703,50 @@ export default function PlayerPage() {
         },
         events: {
           onReady: () => {
-            setPlayerReady(true)
-            const activeVideoId = currentTrackRef.current?.songs?.provider_song_id
-            if (activeVideoId) {
-              loadVideoInPlayer(activeVideoId)
+            deckReadyRef.current[deckKey] = true
+            if (deckKey === 'A') {
+              playerRef.current = playersRef.current.A
+              setPlayerReady(true)
+              const activeVideoId = currentTrackRef.current?.songs?.provider_song_id
+              if (activeVideoId) {
+                loadVideoInPlayer(activeVideoId)
+              }
+            } else {
+              try {
+                playersRef.current.B?.mute?.()
+                playersRef.current.B?.setVolume?.(0)
+              } catch {}
             }
           },
           onStateChange: (event) => {
-            // 0 = YT.PlayerState.ENDED -> La canción terminó por completo
-            if (event.data === 0) {
-              retryCountRef.current = 0
-              handleTrackEndedRef.current?.()
-            } else if (event.data === 1) {
-              retryCountRef.current = 0
-              setIsPlaying(true)
-              if (playerRef.current && typeof playerRef.current.setVolume === 'function') {
-                playerRef.current.setVolume(volumeRef.current)
-              }
-            } else if (event.data === 2) {
-              setIsPlaying(false)
-            }
+            onDeckStateChangeRef.current?.(deckKey, event)
           },
           onError: (event) => {
-            onErrorHandlerRef.current?.(event)
+            onDeckErrorRef.current?.(deckKey, event)
           },
         },
       })
     }
+
+    function initPlayers() {
+      if (playersRef.current.A) return
+      const initialVideoId = currentTrackRef.current?.songs?.provider_song_id || ''
+      playersRef.current.A = createDeckPlayer('A', 'yt-player-deck-a', initialVideoId)
+      playersRef.current.B = createDeckPlayer('B', 'yt-player-deck-b', '')
+      playerRef.current = playersRef.current.A
+    }
   }, [])
 
-  // 7. Watchdog de progreso seguro, recuperación de buffering sin cortes y detección de Autoplay bloqueado
+  // 7. Watchdog de progreso, precarga anticipada, crossfade DJ sin silencios y recuperación de buffering
   useEffect(() => {
     const watchdogInterval = setInterval(() => {
       if (isOfflineModeRef.current) return
-      if (!playerRef.current || isTransitioningRef.current) return
+      const activePlayer = getActivePlayer()
+      if (!activePlayer || isTransitioningRef.current) return
 
       try {
-        if (typeof playerRef.current.getPlayerState === 'function') {
-          const state = playerRef.current.getPlayerState()
+        if (typeof activePlayer.getPlayerState === 'function') {
+          const state = activePlayer.getPlayerState()
 
           // Estado 1 = PLAYING
           if (state === 1) {
@@ -1225,12 +1755,12 @@ export default function PlayerPage() {
             setNeedsAudioUnlock(false)
 
             if (
-              typeof playerRef.current.getCurrentTime === 'function' &&
-              typeof playerRef.current.getDuration === 'function'
+              typeof activePlayer.getCurrentTime === 'function' &&
+              typeof activePlayer.getDuration === 'function'
             ) {
-              const currentTime = playerRef.current.getCurrentTime()
-              const duration = playerRef.current.getDuration()
-              const playerVideoId = playerRef.current.getVideoData?.()?.video_id
+              const currentTime = activePlayer.getCurrentTime()
+              const duration = activePlayer.getDuration()
+              const playerVideoId = activePlayer.getVideoData?.()?.video_id
               const isMatchingVideo =
                 !playerVideoId ||
                 !loadedVideoIdRef.current ||
@@ -1252,12 +1782,41 @@ export default function PlayerPage() {
                 const durationLooksValid =
                   duration > 30 && (expectedDuration <= 30 || duration >= expectedDuration * 0.75)
 
-                // Requerir 2 ticks consecutivos al final real para evitar saltos por lecturas momentáneas
-                if (durationLooksValid && currentTime >= 10 && currentTime >= duration - 1.0) {
-                  nearEndTicksRef.current += 1
-                  if (nearEndTicksRef.current >= 2) {
+                if (durationLooksValid && currentTime >= 10) {
+                  const remaining = duration - currentTime
+
+                  // 1. Cuando faltan <= 18s: precargar en silencio la siguiente canción en el deck de reserva
+                  if (
+                    remaining <= CROSSFADE_PRELOAD_BEFORE_SEC &&
+                    remaining > 2 &&
+                    standbyStateRef.current === 'idle' &&
+                    !isFetchingPreloadRef.current
+                  ) {
+                    preloadNextTrackOnStandby()
+                  }
+
+                  // 2. Cuando faltan <= 6s y Mezcla DJ está activa: bajar suavemente volumen y arrancar el siguiente video
+                  if (
+                    crossfadeEnabledRef.current &&
+                    remaining <= CROSSFADE_TRIGGER_BEFORE_SEC &&
+                    remaining > 1.2 &&
+                    (standbyStateRef.current === 'ready' || standbyStateRef.current === 'prebuffering')
+                  ) {
+                    if (startCrossfadeToPreloaded()) {
+                      nearEndTicksRef.current = 0
+                      return
+                    }
+                  }
+
+                  // 3. Respaldo final: requerir 2 ticks consecutivos al final real para evitar saltos por lecturas momentáneas
+                  if (currentTime >= duration - 1.0) {
+                    nearEndTicksRef.current += 1
+                    if (nearEndTicksRef.current >= 2) {
+                      nearEndTicksRef.current = 0
+                      handleTrackEndedRef.current?.()
+                    }
+                  } else {
                     nearEndTicksRef.current = 0
-                    handleTrackEndedRef.current?.()
                   }
                 } else {
                   nearEndTicksRef.current = 0
@@ -1341,17 +1900,21 @@ export default function PlayerPage() {
     unstartedSinceRef.current = null
     if (isOfflineModeRef.current && offlineAudioRef.current) {
       offlineAudioRef.current.muted = false
+      isMutedRef.current = false
       setIsMuted(false)
       offlineAudioRef.current.play?.().catch(() => {})
       setIsPlaying(true)
       toast.success('Sonido del bar activado')
       return
     }
-    if (!playerRef.current) return
+    const activePlayer = getActivePlayer()
+    if (!activePlayer) return
     try {
-      playerRef.current.unMute?.()
+      activePlayer.unMute?.()
+      activePlayer.setVolume?.(volumeRef.current)
+      isMutedRef.current = false
       setIsMuted(false)
-      playerRef.current.playVideo?.()
+      activePlayer.playVideo?.()
       setIsPlaying(true)
       toast.success('Sonido del bar activado')
     } catch {}
@@ -1371,15 +1934,26 @@ export default function PlayerPage() {
       }
       return
     }
-    if (!playerRef.current) return
+    const activePlayer = getActivePlayer()
+    if (!activePlayer) return
     if (isPlaying) {
       manualPausedRef.current = true
-      playerRef.current.pauseVideo()
+      const keepReadyPreload = standbyStateRef.current === 'ready'
+      cancelCrossfadeAndResetStandby(keepReadyPreload)
+      isTransitioningRef.current = false
+      try {
+        playersRef.current.A?.pauseVideo?.()
+        playersRef.current.B?.pauseVideo?.()
+      } catch {}
       setIsPlaying(false)
     } else {
       manualPausedRef.current = false
       setNeedsAudioUnlock(false)
-      playerRef.current.playVideo()
+      if (!isMutedRef.current) {
+        activePlayer.unMute?.()
+        activePlayer.setVolume?.(volumeRef.current)
+      }
+      activePlayer.playVideo()
       setIsPlaying(true)
     }
   }
@@ -1388,15 +1962,23 @@ export default function PlayerPage() {
     if (isOfflineModeRef.current && offlineAudioRef.current) {
       const nextMuted = !isMuted
       offlineAudioRef.current.muted = nextMuted
+      isMutedRef.current = nextMuted
       setIsMuted(nextMuted)
       return
     }
-    if (!playerRef.current) return
+    const activePlayer = getActivePlayer()
+    if (!activePlayer) return
     if (isMuted) {
-      playerRef.current.unMute()
+      isMutedRef.current = false
+      activePlayer.unMute?.()
+      if (standbyStateRef.current !== 'fading') {
+        activePlayer.setVolume?.(volumeRef.current)
+      }
       setIsMuted(false)
     } else {
-      playerRef.current.mute()
+      isMutedRef.current = true
+      playersRef.current.A?.mute?.()
+      playersRef.current.B?.mute?.()
       setIsMuted(true)
     }
   }
@@ -1529,7 +2111,29 @@ export default function PlayerPage() {
         {/* Columna Izquierda: Video YouTube + Controles */}
         <div className="lg:col-span-7 xl:col-span-8 flex flex-col gap-4">
           <div className="relative aspect-video w-full rounded-3xl overflow-hidden bg-black border border-beer-500/30 shadow-2xl shadow-beer/10">
-            <div id="yt-player-container" className="w-full h-full"></div>
+            {/* Doble Deck YouTube (A y B) para precarga silenciosa y transición DJ sin silencios */}
+            <div
+              className={`absolute inset-0 w-full h-full transition-opacity duration-1000 ${
+                activeDeck === 'A' ? 'opacity-100 z-10' : 'opacity-0 z-0 pointer-events-none'
+              }`}
+            >
+              <div id="yt-player-deck-a" className="w-full h-full"></div>
+            </div>
+            <div
+              className={`absolute inset-0 w-full h-full transition-opacity duration-1000 ${
+                activeDeck === 'B' ? 'opacity-100 z-10' : 'opacity-0 z-0 pointer-events-none'
+              }`}
+            >
+              <div id="yt-player-deck-b" className="w-full h-full"></div>
+            </div>
+
+            {/* Indicador discreto cuando está mezclando suavemente hacia la siguiente canción */}
+            {isCrossfading && !isOfflineMode && (
+              <div className="absolute top-3 right-3 z-20 px-3 py-1.5 rounded-full bg-black/70 backdrop-blur-md border border-beer-500/40 text-beer-300 text-xs font-bold flex items-center gap-1.5 shadow-lg animate-pulse pointer-events-none">
+                <AudioWaveform className="w-3.5 h-3.5 text-beer-400" />
+                <span>Mezclando siguiente...</span>
+              </div>
+            )}
 
             {/* Overlay Visual cuando está activo el Respaldo Offline */}
             {isOfflineMode && (
@@ -1672,6 +2276,28 @@ export default function PlayerPage() {
                   title={isMuted ? 'Activar sonido' : 'Silenciar'}
                 >
                   {isMuted ? <VolumeX className="w-5 h-5 text-red-400" /> : <Volume2 className="w-5 h-5" />}
+                </button>
+
+                <button
+                  onClick={() => {
+                    const next = !crossfadeEnabled
+                    setCrossfadeEnabled(next)
+                    toast.success(
+                      next
+                        ? 'Mezcla DJ activada: transición suave sin silencios'
+                        : 'Mezcla DJ desactivada: reproducción canción por canción',
+                      { id: 'crossfade-toggle', duration: 2200 }
+                    )
+                  }}
+                  className={`h-12 px-3 rounded-2xl border flex items-center gap-1.5 text-xs font-bold transition-all ${
+                    crossfadeEnabled
+                      ? 'bg-beer-500/15 border-beer-500/40 text-beer-300 hover:bg-beer-500/25'
+                      : 'bg-white/5 border-white/10 text-gray-400 hover:text-white hover:bg-white/10'
+                  }`}
+                  title="Baja suavemente el volumen al final de cada canción y mezcla la siguiente sin silencios"
+                >
+                  <AudioWaveform className="w-4 h-4" />
+                  <span className="hidden sm:inline">Mezcla DJ</span>
                 </button>
               </div>
             </div>
