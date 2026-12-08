@@ -3,6 +3,7 @@ import QRCode from 'qrcode'
 import { v4 as uuidv4 } from 'uuid'
 import supabaseAdmin from '../config/supabase.js'
 import { getBusinessBranding } from '../utils/branding.js'
+import { canAccessBusiness } from '../utils/access.js'
 
 /**
  * Obtiene la dirección IPv4 local de la máquina para que los celulares
@@ -96,6 +97,9 @@ export async function getTables(req, res) {
     if (!business) {
       return res.status(404).json({ success: false, message: 'Establecimiento no encontrado' })
     }
+    if (!(await canAccessBusiness(req.user, business.id))) {
+      return res.status(403).json({ success: false, message: 'No tienes permiso para ver las mesas de este negocio' })
+    }
 
     const { data: tables, error } = await supabaseAdmin
       .from('tables')
@@ -150,6 +154,9 @@ export async function createTable(req, res) {
     const business = await resolveBusinessBySlug(businessSlug)
     if (!business) {
       return res.status(404).json({ success: false, message: 'Establecimiento no encontrado' })
+    }
+    if (!(await canAccessBusiness(req.user, business.id))) {
+      return res.status(403).json({ success: false, message: 'No tienes permiso para crear mesas en este negocio' })
     }
 
     // Validar límite de mesas según el plan contratado en CJ Systems (Básico: 10, Estándar: 25, Pro: Ilimitadas)
@@ -269,6 +276,7 @@ export async function validateTable(req, res) {
         tableId: table.id,
         tableName: table.table_name,
         active: table.active,
+        businessId: table.business_id,
         businessName: table.businesses?.name || 'Tu K-VA',
         businessSlug: table.businesses?.slug || 'tu-kva',
         branding,
@@ -287,6 +295,19 @@ export async function validateTable(req, res) {
 export async function deleteTable(req, res) {
   try {
     const { tableId } = req.params
+
+    const { data: tableRow } = await supabaseAdmin
+      .from('tables')
+      .select('business_id')
+      .eq('id', tableId)
+      .maybeSingle()
+
+    if (!tableRow) {
+      return res.status(404).json({ success: false, message: 'Mesa no encontrada' })
+    }
+    if (!(await canAccessBusiness(req.user, tableRow.business_id))) {
+      return res.status(403).json({ success: false, message: 'No tienes permiso para eliminar mesas de este negocio' })
+    }
 
     const { error } = await supabaseAdmin
       .from('tables')

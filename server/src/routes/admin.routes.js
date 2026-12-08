@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { requireAuth } from '../middleware/auth.middleware.js'
 import supabaseAdmin from '../config/supabase.js'
 import { getBusinessBranding, saveBusinessBranding } from '../utils/branding.js'
+import { checkIsSuperAdmin, canAccessBusiness } from '../utils/access.js'
 
 const router = Router()
 
@@ -35,37 +36,6 @@ async function resolveBusiness(businessSlug) {
   }
 
   return null
-}
-
-/**
- * Helper para verificar si el usuario actual es superadmin
- */
-async function checkIsSuperAdmin(user) {
-  if (!user) return false
-
-  // 1. Verificar si el correo coincide con la variable de entorno SUPERADMIN_EMAILS (ej: cjperrony@gmail.com)
-  const envSuperEmails = (process.env.SUPERADMIN_EMAILS || process.env.SUPERADMIN_EMAIL || 'cjperrony@gmail.com')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean)
-
-  if (user.email && envSuperEmails.includes(user.email.toLowerCase())) {
-    return true
-  }
-
-  // 2. Verificar metadata de Supabase Auth
-  if (user.user_metadata?.role === 'superadmin') return true
-
-  // 3. Verificar en la tabla public.users
-  const { data: userRow } = await supabaseAdmin
-    .from('users')
-    .select('role')
-    .eq('id', user.id)
-    .maybeSingle()
-
-  if (userRow?.role === 'superadmin') return true
-
-  return false
 }
 
 /**
@@ -509,6 +479,9 @@ router.get('/:businessSlug/branding', async (req, res) => {
     if (!business) {
       return res.status(404).json({ success: false, message: 'Establecimiento no encontrado' })
     }
+    if (!(await canAccessBusiness(req.user, business.id))) {
+      return res.status(403).json({ success: false, message: 'No tienes permiso para acceder a este establecimiento' })
+    }
     const branding = await getBusinessBranding(business.id)
     return res.json({
       success: true,
@@ -586,6 +559,9 @@ router.get('/:businessSlug/history', async (req, res) => {
     if (!business) {
       return res.status(404).json({ success: false, message: 'Establecimiento no encontrado' })
     }
+    if (!(await canAccessBusiness(req.user, business.id))) {
+      return res.status(403).json({ success: false, message: 'No tienes permiso para ver el historial de este establecimiento' })
+    }
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200)
     const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0)
 
@@ -631,6 +607,9 @@ router.get('/:businessSlug/stats', async (req, res) => {
     const business = await resolveBusiness(req.params.businessSlug)
     if (!business) {
       return res.status(404).json({ success: false, message: 'Establecimiento no encontrado' })
+    }
+    if (!(await canAccessBusiness(req.user, business.id))) {
+      return res.status(403).json({ success: false, message: 'No tienes permiso para ver las estadísticas de este establecimiento' })
     }
     const startOfToday = new Date()
     startOfToday.setHours(0, 0, 0, 0)

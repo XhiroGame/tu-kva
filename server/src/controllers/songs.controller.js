@@ -395,7 +395,7 @@ export async function getSmartFallbackSongs(req, res) {
       .limit(30)
 
     const validCachedSongs = (cachedSongs || []).filter(
-      (s) => s.provider_song_id && !excludeIds.has(String(s.provider_song_id))
+      (s) => s.provider_song_id && !isSongBlocked(s) && !excludeIds.has(String(s.provider_song_id))
     )
 
     if (validCachedSongs.length >= 3) {
@@ -414,7 +414,8 @@ export async function getSmartFallbackSongs(req, res) {
     }
 
     const ytResults = await musicProvider.search(genreSeed, { limit: 20 })
-    const filteredYt = ytResults.filter(
+    const unblockedYt = (ytResults || []).filter((s) => !isSongBlocked(s))
+    const filteredYt = unblockedYt.filter(
       (s) =>
         !excludeIds.has(String(s.provider_song_id)) &&
         (!s.duration || (s.duration > 60 && s.duration <= 600))
@@ -425,7 +426,7 @@ export async function getSmartFallbackSongs(req, res) {
         ? filteredYt
         : mostPlayedSongs.length > 0
           ? mostPlayedSongs
-          : ytResults
+          : unblockedYt
 
     return res.json({
       success: true,

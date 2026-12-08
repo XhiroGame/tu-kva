@@ -52,6 +52,7 @@ import { applyBusinessTheme } from '@/lib/theme'
 export default function RemoteControlPage() {
   const { businessSlug = 'tu-kva' } = useParams()
 
+  const [businessId, setBusinessId] = useState(null)
   const [businessName, setBusinessName] = useState('Mi Bar')
   const [businessBranding, setBusinessBranding] = useState({
     subtitle: 'Control Remoto DJ',
@@ -79,6 +80,7 @@ export default function RemoteControlPage() {
     try {
       const res = await getQueue(businessSlug)
       if (res?.success) {
+        if (res.business?.id) setBusinessId((prev) => prev || res.business.id)
         if (res.business?.name) setBusinessName(res.business.name)
         if (res.business?.branding) {
           setBusinessBranding((prev) => ({ ...prev, ...res.business.branding }))
@@ -95,29 +97,39 @@ export default function RemoteControlPage() {
     }
   }
 
-  // Suscripción en tiempo real a la cola + canal Broadcast para enviar comandos al PC
+  // Suscripción en tiempo real filtrada por negocio + canal Broadcast para enviar comandos al PC
   useEffect(() => {
     fetchState(true)
-
-    const dbChannel = supabase
-      .channel(`remote-db-${businessSlug}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'playlist_queue' }, () => {
-        fetchState(false)
-      })
-      .subscribe()
 
     const cmdChannel = supabase.channel(`remote-control-${businessSlug}`).subscribe()
     remoteChannelRef.current = cmdChannel
 
-    const poll = setInterval(() => fetchState(false), 5000)
+    const poll = setInterval(() => fetchState(false), 7000)
 
     return () => {
-      supabase.removeChannel(dbChannel)
       supabase.removeChannel(cmdChannel)
       remoteChannelRef.current = null
       clearInterval(poll)
     }
   }, [businessSlug])
+
+  useEffect(() => {
+    if (!businessId) return
+    const dbChannel = supabase
+      .channel(`remote-db-${businessId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'playlist_queue', filter: `business_id=eq.${businessId}` },
+        () => {
+          fetchState(false)
+        }
+      )
+      .subscribe()
+
+    return () => {
+      supabase.removeChannel(dbChannel)
+    }
+  }, [businessId])
 
   // Enviar comando en vivo al Reproductor Central del PC (Doble vía: API HTTP garantizada + Supabase Broadcast instantáneo)
   const sendCommand = async (action, label, extraPayload = {}) => {

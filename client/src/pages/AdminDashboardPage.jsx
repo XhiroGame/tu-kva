@@ -139,26 +139,26 @@ export default function AdminDashboardPage() {
     }
   }
 
-  // Suscripción Realtime para sincronización de mesas
+  // Suscripción Realtime filtrada por negocio para sincronización de mesas
   useEffect(() => {
     if (!businessSlug) return
     fetchTables()
 
+    const filterConfig = business?.id
+      ? { event: '*', schema: 'public', table: 'tables', filter: `business_id=eq.${business.id}` }
+      : { event: '*', schema: 'public', table: 'tables' }
+
     const channel = supabase
-      .channel(`admin-tables-changes-${businessSlug}`)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'tables' },
-        () => {
-          fetchTables()
-        }
-      )
+      .channel(`admin-tables-changes-${business?.id || businessSlug}`)
+      .on('postgres_changes', filterConfig, () => {
+        fetchTables()
+      })
       .subscribe()
 
     return () => {
       supabase.removeChannel(channel)
     }
-  }, [businessSlug])
+  }, [businessSlug, business?.id])
 
   // Crear Mesa y generar QR
   const handleCreateTable = async (e) => {

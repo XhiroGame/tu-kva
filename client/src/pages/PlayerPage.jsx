@@ -29,6 +29,7 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
 
   const [currentTrack, setCurrentTrack] = useState(null)
   const [queue, setQueue] = useState([])
+  const [businessId, setBusinessId] = useState(null)
   const [businessName, setBusinessName] = useState('Tu K-VA')
   const [businessBranding, setBusinessBranding] = useState({
     subtitle: 'Cervecería & Música',
@@ -193,6 +194,14 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
   useEffect(() => {
     isPlayingRef.current = isPlaying
   }, [isPlaying])
+
+  // Cerrar modales automáticamente si el reproductor pasa a modo Mini-Player flotante
+  useEffect(() => {
+    if (isMinimized) {
+      setIsSearchOpen(false)
+      setIsOfflineModalOpen(false)
+    }
+  }, [isMinimized])
 
   // Screen Wake Lock API: evita que la tablet apague/bloquee la pantalla por inactividad mientras suena música
   const requestWakeLock = async () => {
@@ -997,13 +1006,14 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
       return false
     }
 
-    // Seguridad: si en 6s el deck entrante no logró arrancar, cancelar y dejar que el flujo normal avance
+    // Seguridad: si en 3s el deck entrante no logró arrancar (ej. autoplay restringido en 2do iframe móvil),
+    // cancelar antes de que termine la canción actual para que avance limpio en el deck ya desbloqueado
     crossfadeTimeoutRef.current = setTimeout(() => {
       if (standbyStateRef.current === 'starting' && crossfadeContextRef.current === ctx) {
         cancelCrossfadeAndResetStandby(false)
         isTransitioningRef.current = false
       }
-    }, 6000)
+    }, 3000)
 
     return true
   }
@@ -1064,10 +1074,18 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
 
   // 3. Avanzar automáticamente al terminar la canción (o al saltar) — optimizado para cero demoras
   const advanceToNextOrRandom = async (isManualSkip = false) => {
-    // Si la canción saliente terminó mientras la entrante ya estaba arrancando el crossfade, completar el cambio al instante
+    // Si la canción saliente terminó mientras la entrante ya estaba arrancando el crossfade,
+    // verificar que el deck entrante realmente esté reproduciendo o buffereando antes de hacer el cambio
     if (!isManualSkip && standbyStateRef.current === 'starting' && crossfadeContextRef.current) {
-      commitCrossfadeVolumeRamp(crossfadeContextRef.current, true)
-      return
+      const incomingPlayer = playersRef.current[crossfadeContextRef.current.incomingDeck]
+      const incomingState = incomingPlayer?.getPlayerState?.()
+      if (incomingState === 1 || incomingState === 3) {
+        commitCrossfadeVolumeRamp(crossfadeContextRef.current, true)
+        return
+      }
+      // Si el 2do iframe quedó bloqueado por política móvil, cancelar y cargar directo en el deck activo ya desbloqueado
+      cancelCrossfadeAndResetStandby(false)
+      isTransitioningRef.current = false
     }
     if (isManualSkip && (standbyStateRef.current === 'starting' || standbyStateRef.current === 'fading')) {
       cancelCrossfadeAndResetStandby(false)
@@ -1090,14 +1108,14 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
       return
     }
 
-    // Camino ultrarrápido: si ya teníamos el siguiente video pre-buffereado en el deck de reserva, pasar al instante (<150ms)
+    // Camino ultrarrápido: si ya teníamos el siguiente video 100% pre-buffereado ('ready') en el deck de reserva, pasar al instante (<150ms)
     const validLocalQueue = (queueRef.current || []).filter(
       (i) => i.id !== activeTrack?.id && !completedQueueIdsRef.current.has(i.id)
     )
     const preloaded = preloadedNextTrackRef.current
     const preloadedMatches =
       preloaded &&
-      (standbyStateRef.current === 'ready' || standbyStateRef.current === 'prebuffering') &&
+      standbyStateRef.current === 'ready' &&
       (validLocalQueue.length > 0
         ? !preloaded.isFallback && preloaded.id === validLocalQueue[0].id
         : preloaded.isFallback)
@@ -1261,6 +1279,7 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
     try {
       const res = await getQueue(businessSlug, { role: 'player' })
       if (res?.success) {
+        if (res.business?.id) setBusinessId((prev) => prev || res.business.id)
         if (res.business?.name) setBusinessName(res.business.name)
         if (res.business?.branding) {
           setBusinessBranding((prev) => ({ ...prev, ...res.business.branding }))
@@ -1420,26 +1439,36 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
     }
   }
 
-  // 5. Suscripción Realtime + Heartbeat continuo
+  // 5. Suscripción Realtime filtrada por negocio + Polling de respaldo (8s)
   useEffect(() => {
     fetchQueue()
 
-    const channel = supabase
-      .channel('player-db-changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'playlist_queue' }, () => {
-        fetchQueue()
-      })
-      .subscribe()
-
     const interval = setInterval(() => {
       fetchQueue()
-    }, 6000)
+    }, 8000)
 
     return () => {
-      supabase.removeChannel(channel)
       clearInterval(interval)
     }
   }, [businessSlug])
+
+  useEffect(() => {
+    if (!businessId) return
+    const channel = supabase
+      .channel(`player-db-changes-${businessId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'playlist_queue', filter: `business_id=eq.${businessId}` },
+        () => {
+          fetchQueue()
+        }
+      )
+      .subscribe()
+
+    return () => {
+      supabase.removeChannel(channel)
+    }
+  }, [businessId])
 
   const executedCommandIdsRef = useRef(new Set())
 
@@ -1899,6 +1928,18 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
       playersRef.current.B = createDeckPlayer('B', 'yt-player-deck-b', '')
       playerRef.current = playersRef.current.A
     }
+
+    return () => {
+      try {
+        playersRef.current.A?.destroy?.()
+      } catch {}
+      try {
+        playersRef.current.B?.destroy?.()
+      } catch {}
+      playersRef.current = { A: null, B: null }
+      deckReadyRef.current = { A: false, B: false }
+      playerRef.current = null
+    }
   }, [])
 
   // 7. Watchdog de progreso, precarga anticipada, crossfade DJ sin silencios y recuperación de buffering
@@ -2079,6 +2120,22 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
       isMutedRef.current = false
       setIsMuted(false)
       activePlayer.playVideo?.()
+
+      // Desbloquear también el Deck de reserva dentro del mismo gesto táctil (esencial para Mezcla DJ en tablets)
+      const standbyPlayer = getStandbyPlayer()
+      if (standbyPlayer && standbyStateRef.current === 'idle') {
+        try {
+          standbyPlayer.mute?.()
+          standbyPlayer.setVolume?.(0)
+          standbyPlayer.playVideo?.()
+          setTimeout(() => {
+            if (standbyStateRef.current === 'idle' || standbyStateRef.current === 'ready') {
+              standbyPlayer.pauseVideo?.()
+            }
+          }, 150)
+        } catch {}
+      }
+
       setIsPlaying(true)
       toast.success('Sonido del bar activado')
     } catch {}
@@ -2672,7 +2729,7 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
       </main>
 
       {/* MODAL DEL BUSCADOR PARA EL PERSONAL DEL BAR / DJ */}
-      {isSearchOpen && (
+      {!isMinimized && isSearchOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-hidden">
           <div className="bg-dark-100 border border-beer-500/40 rounded-3xl w-full max-w-2xl max-h-[86dvh] flex flex-col overflow-hidden shadow-2xl shadow-beer/20 animate-scale-up">
             {/* Cabecera del Modal */}
@@ -2769,7 +2826,7 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
       )}
 
       {/* Modal de Respaldo Offline (MP3 / Audio Local) */}
-      {isOfflineModalOpen && (
+      {!isMinimized && isOfflineModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-dark-100 border border-white/10 rounded-3xl w-full max-w-2xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
             {/* Cabecera del Modal */}

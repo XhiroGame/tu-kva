@@ -221,13 +221,6 @@ export const reorderQueue = (orderedIds) =>
     body: JSON.stringify({ orderedIds }),
   })
 
-/**
- * Clear the entire queue (admin only).
- * @param {string} businessSlug
- */
-export const clearQueue = (businessSlug) =>
-  apiFetch(`/queue/${businessSlug}/clear`, { method: 'DELETE' })
-
 // ---- Tables API ----
 
 /**

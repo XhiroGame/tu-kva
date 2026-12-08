@@ -1,5 +1,6 @@
 import supabaseAdmin from '../config/supabase.js'
 import { getBusinessBranding } from '../utils/branding.js'
+import { canAccessBusiness } from '../utils/access.js'
 
 // Memoria para rastrear solicitudes por dispositivo e IP (ventana de 10 minutos)
 const deviceRequestsMap = new Map()
@@ -187,6 +188,17 @@ export async function addToQueue(req, res) {
       })
     }
 
+    // Si es un pedido de admin/DJ sin QR de mesa, validar que pertenezca a este negocio
+    if (isAdminOrDj && !tableId) {
+      const allowed = await canAccessBusiness(req.user, business.id)
+      if (!allowed) {
+        return res.status(403).json({
+          success: false,
+          message: 'No tienes permiso para agregar canciones a otro establecimiento.',
+        })
+      }
+    }
+
     // 3. Regla de Duración Máxima (máx 10 minutos / 600 segundos)
     const MAX_DURATION_SECONDS = 600
     if (song.duration && song.duration > MAX_DURATION_SECONDS) {
@@ -343,18 +355,26 @@ export async function updateQueueStatus(req, res) {
     const { itemId } = req.params
     const { status } = req.body // 'playing' | 'played' | 'skipped'
 
+    const { data: targetItem } = await supabaseAdmin
+      .from('playlist_queue')
+      .select('business_id')
+      .eq('id', itemId)
+      .maybeSingle()
+
+    if (!targetItem) {
+      return res.status(404).json({ success: false, message: 'Elemento de cola no encontrado' })
+    }
+
+    if (!(await canAccessBusiness(req.user, targetItem.business_id))) {
+      return res.status(403).json({ success: false, message: 'No tienes permiso para modificar la cola de este negocio' })
+    }
+
     const updateData = { status }
     if (status === 'playing') {
       updateData.played_at = new Date().toISOString()
 
       // Garantizar que ninguna otra canción quede en estado 'playing' simultáneamente
-      const { data: targetItem } = await supabaseAdmin
-        .from('playlist_queue')
-        .select('business_id')
-        .eq('id', itemId)
-        .single()
-
-      if (targetItem?.business_id) {
+      if (targetItem.business_id) {
         await supabaseAdmin
           .from('playlist_queue')
           .update({ status: 'played' })
@@ -419,6 +439,9 @@ export async function playerHeartbeat(req, res) {
 
     const business = await resolveBusinessBySlug(req.params.businessSlug)
     const businessId = business?.id || 'a1b2c3d4-0000-0000-0000-000000000001'
+    if (!(await canAccessBusiness(req.user, businessId))) {
+      return res.status(403).json({ success: false, message: 'No tienes permiso para controlar este negocio' })
+    }
     const playerId = typeof req.body?.playerId === 'string' ? req.body.playerId.slice(0, 64) : null
     const now = Date.now()
     const prevHb = playerHeartbeatMap.get(businessId)
@@ -475,6 +498,9 @@ export async function sendRemoteCommand(req, res) {
     if (!business) {
       return res.status(404).json({ success: false, message: 'Establecimiento no encontrado' })
     }
+    if (!(await canAccessBusiness(req.user, business.id))) {
+      return res.status(403).json({ success: false, message: 'No tienes permiso para controlar este negocio' })
+    }
 
     const cmd = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -509,6 +535,18 @@ export async function reorderQueue(req, res) {
       return res.status(400).json({ success: false, message: 'Se requiere una lista de IDs ordenados' })
     }
 
+    const { data: items } = await supabaseAdmin
+      .from('playlist_queue')
+      .select('id, business_id')
+      .in('id', orderedIds)
+
+    const businessIds = Array.from(new Set((items || []).map((i) => i.business_id).filter(Boolean)))
+    for (const bid of businessIds) {
+      if (!(await canAccessBusiness(req.user, bid))) {
+        return res.status(403).json({ success: false, message: 'No tienes permiso para reordenar la fila de este negocio' })
+      }
+    }
+
     await Promise.all(
       orderedIds.map((id, index) =>
         supabaseAdmin
@@ -533,6 +571,19 @@ export async function reorderQueue(req, res) {
 export async function removeFromQueue(req, res) {
   try {
     const { itemId } = req.params
+
+    const { data: targetItem } = await supabaseAdmin
+      .from('playlist_queue')
+      .select('business_id')
+      .eq('id', itemId)
+      .maybeSingle()
+
+    if (!targetItem) {
+      return res.status(404).json({ success: false, message: 'Canción no encontrada en la cola' })
+    }
+    if (!(await canAccessBusiness(req.user, targetItem.business_id))) {
+      return res.status(403).json({ success: false, message: 'No tienes permiso para eliminar canciones de este negocio' })
+    }
 
     const { error } = await supabaseAdmin
       .from('playlist_queue')

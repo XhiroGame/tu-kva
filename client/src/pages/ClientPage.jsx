@@ -90,6 +90,7 @@ export default function ClientPage() {
 
   // Estados de mesa y establecimiento
   const [tableId, setTableId] = useState(null)
+  const [businessId, setBusinessId] = useState(null)
   const [tableName, setTableName] = useState('Cargando mesa...')
   const [tableStatus, setTableStatus] = useState('loading') // 'loading' | 'valid' | 'invalid'
   const [businessName, setBusinessName] = useState(cachedBrand?.name || '')
@@ -138,6 +139,7 @@ export default function ClientPage() {
         if (!isMounted) return
         if (tableRes?.success && tableRes.data?.active !== false && tableRes.data?.tableName) {
           setTableId(tableRes.data.tableId || null)
+          if (tableRes.data.businessId) setBusinessId(tableRes.data.businessId)
           setTableName(tableRes.data.tableName)
           if (tableRes.data.businessName) {
             setBusinessName(tableRes.data.businessName)
@@ -176,6 +178,7 @@ export default function ClientPage() {
     try {
       const response = await getQueue(businessSlug)
       if (response?.success) {
+        if (response.business?.id) setBusinessId((prev) => prev || response.business.id)
         if (response.business?.name) setBusinessName(response.business.name)
         if (response.business?.branding) {
           setBusinessBranding((prev) => ({ ...prev, ...response.business.branding }))
@@ -204,31 +207,35 @@ export default function ClientPage() {
     }
   }
 
-  // 2. Suscripción en Tiempo Real con Supabase Realtime + Intervalo de respaldo (8s)
+  // 2. Suscripción en Tiempo Real filtrada por negocio + Intervalo de respaldo (12s)
   useEffect(() => {
     fetchQueueData()
 
-    // Canal WebSocket en vivo
+    const interval = setInterval(() => {
+      fetchQueueData()
+    }, 12000)
+
+    if (!businessId) {
+      return () => clearInterval(interval)
+    }
+
+    // Canal WebSocket filtrado estrictamente a este establecimiento para evitar tráfico cruzado entre bares
     const channel = supabase
-      .channel('client-db-changes')
+      .channel(`client-db-changes-${businessId}`)
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'playlist_queue' },
+        { event: '*', schema: 'public', table: 'playlist_queue', filter: `business_id=eq.${businessId}` },
         () => {
           fetchQueueData()
         }
       )
       .subscribe()
 
-    const interval = setInterval(() => {
-      fetchQueueData()
-    }, 8000)
-
     return () => {
       supabase.removeChannel(channel)
       clearInterval(interval)
     }
-  }, [businessSlug, qrToken])
+  }, [businessSlug, qrToken, businessId])
 
   // 3. Catálogo sugerido inicial al cargar
   useEffect(() => {

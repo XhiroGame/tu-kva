@@ -59,11 +59,13 @@ if (process.env.NODE_ENV !== 'test') {
 }
 
 // ---- Global Rate Limiter ----
+// Límite holgado (900 req/min por IP) para bares con decenas de clientes compartiendo el mismo WiFi
 const globalLimiter = rateLimit({
   windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS) || 60_000,
-  max: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS) || 300,
+  max: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS) || 900,
   standardHeaders: true,
   legacyHeaders: false,
+  skip: (req) => req.path === '/health',
   message: { success: false, message: 'Demasiadas solicitudes. Intenta de nuevo en un momento.' },
 })
 app.use('/api', globalLimiter)
