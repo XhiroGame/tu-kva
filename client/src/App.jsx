@@ -1,4 +1,5 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { useState, useEffect } from 'react'
+import { BrowserRouter, Routes, Route, Navigate, useLocation, matchPath } from 'react-router-dom'
 import { AppProvider } from '@/context/AppContext'
 
 // Pages
@@ -22,6 +23,49 @@ function PlayerDefaultRedirect() {
   const { business } = useApp()
   const targetSlug = business?.slug || 'tu-kva'
   return <Navigate to={`/player/${targetSlug}`} replace />
+}
+
+/**
+ * Mantiene el Reproductor Central montado sin interrumpir el audio ni recargar YouTube
+ * cuando el dueño navega dentro de la app (por ejemplo del Reproductor al Panel Admin en su tablet).
+ */
+function PersistentPlayerHost() {
+  const location = useLocation()
+  const { isAuthenticated, isLoading } = useApp()
+  const [activePlayerSlug, setActivePlayerSlug] = useState(null)
+
+  const playerMatch = matchPath('/player/:businessSlug', location.pathname)
+  const isOnPlayerRoute = Boolean(playerMatch?.params?.businessSlug)
+  const isAdminOrProtectedArea =
+    isOnPlayerRoute ||
+    location.pathname.startsWith('/admin') ||
+    location.pathname.startsWith('/superadmin') ||
+    location.pathname.startsWith('/remote')
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setActivePlayerSlug(null)
+      return
+    }
+    if (isOnPlayerRoute) {
+      setActivePlayerSlug(playerMatch.params.businessSlug)
+    } else if (!isAdminOrProtectedArea) {
+      setActivePlayerSlug(null)
+    }
+  }, [isAuthenticated, isOnPlayerRoute, playerMatch?.params?.businessSlug, isAdminOrProtectedArea])
+
+  if (!isAuthenticated || isLoading || !activePlayerSlug) {
+    return null
+  }
+
+  return (
+    <PlayerPage
+      key={activePlayerSlug}
+      businessSlugProp={activePlayerSlug}
+      isMinimized={!isOnPlayerRoute}
+      onCloseMinimized={() => setActivePlayerSlug(null)}
+    />
+  )
 }
 
 /**
@@ -62,7 +106,7 @@ function App() {
             path="/player/:businessSlug"
             element={
               <ProtectedRoute>
-                <PlayerPage />
+                <div />
               </ProtectedRoute>
             }
           />
@@ -105,6 +149,7 @@ function App() {
           {/* 404 */}
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
+        <PersistentPlayerHost />
         </AppProvider>
       </BrowserRouter>
     </ErrorBoundary>

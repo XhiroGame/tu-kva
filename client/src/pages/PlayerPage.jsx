@@ -5,7 +5,8 @@ import {
   MonitorSpeaker, Users, Disc3, Radio, RefreshCw,
   Search, Plus, Zap, X, Loader2, LayoutDashboard, Trash2, GripVertical,
   WifiOff, Wifi, HardDrive, Upload, Music,
-  Copy, Check, ExternalLink, TrendingUp, AlertTriangle, AudioWaveform
+  Copy, Check, ExternalLink, TrendingUp, AlertTriangle, AudioWaveform,
+  Maximize2, Sun
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
@@ -22,8 +23,9 @@ import {
   createOfflineTrackUrl,
 } from '@/lib/offlineAudio'
 
-export default function PlayerPage() {
-  const { businessSlug = 'tu-kva' } = useParams()
+export default function PlayerPage({ businessSlugProp = null, isMinimized = false, onCloseMinimized = null } = {}) {
+  const { businessSlug: routeBusinessSlug } = useParams()
+  const businessSlug = businessSlugProp || routeBusinessSlug || 'tu-kva'
 
   const [currentTrack, setCurrentTrack] = useState(null)
   const [queue, setQueue] = useState([])
@@ -68,11 +70,16 @@ export default function PlayerPage() {
   const [activeDeck, setActiveDeck] = useState('A')
   const [crossfadeEnabled, setCrossfadeEnabled] = useState(true)
   const [isCrossfading, setIsCrossfading] = useState(false)
+  const [wakeLockActive, setWakeLockActive] = useState(false)
 
   // Parámetros de mezcla DJ (precarga anticipada + crossfade suave para eliminar silencios entre videos)
   const CROSSFADE_PRELOAD_BEFORE_SEC = 18
   const CROSSFADE_TRIGGER_BEFORE_SEC = 6
   const CROSSFADE_DURATION_MS = 4500
+
+  const wakeLockRef = useRef(null)
+  const isPlayingRef = useRef(false)
+  const backgroundResumeTimerRef = useRef(null)
 
   const offlineAudioRef = useRef(null)
   const offlineObjectUrlRef = useRef(null)
@@ -182,6 +189,143 @@ export default function PlayerPage() {
   useEffect(() => {
     isMutedRef.current = isMuted
   }, [isMuted])
+
+  useEffect(() => {
+    isPlayingRef.current = isPlaying
+  }, [isPlaying])
+
+  // Screen Wake Lock API: evita que la tablet apague/bloquee la pantalla por inactividad mientras suena música
+  const requestWakeLock = async () => {
+    if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) return
+    if (document.visibilityState !== 'visible') return
+    if (wakeLockRef.current && !wakeLockRef.current.released) return
+    try {
+      const lock = await navigator.wakeLock.request('screen')
+      wakeLockRef.current = lock
+      setWakeLockActive(true)
+      lock.addEventListener('release', () => {
+        setWakeLockActive(false)
+      })
+    } catch {
+      // Algunos navegadores bloquean Wake Lock si la batería está en modo ahorro extremo
+      setWakeLockActive(false)
+    }
+  }
+
+  const releaseWakeLock = async () => {
+    if (wakeLockRef.current) {
+      try {
+        await wakeLockRef.current.release()
+      } catch {}
+      wakeLockRef.current = null
+      setWakeLockActive(false)
+    }
+  }
+
+  useEffect(() => {
+    if (isPlaying) {
+      requestWakeLock()
+    } else if (manualPausedRef.current) {
+      releaseWakeLock()
+    }
+  }, [isPlaying])
+
+  // Media Session API: registra controles nativos y prioridad de audio en Android / iPadOS (pantalla bloqueada / Bluetooth)
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return
+    const song = currentTrack?.songs
+    if (song?.title) {
+      try {
+        navigator.mediaSession.metadata = new window.MediaMetadata({
+          title: song.title,
+          artist: song.artist || businessName,
+          album: businessName,
+          artwork: song.thumbnail_url
+            ? [{ src: song.thumbnail_url, sizes: '512x512', type: 'image/jpeg' }]
+            : [],
+        })
+      } catch {}
+    }
+    try {
+      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused'
+    } catch {}
+  }, [currentTrack?.songs?.title, currentTrack?.songs?.artist, currentTrack?.songs?.thumbnail_url, businessName, isPlaying])
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return
+    try {
+      navigator.mediaSession.setActionHandler('play', () => {
+        if (!isPlayingRef.current) remoteControlActionsRef.current.togglePlay?.()
+      })
+      navigator.mediaSession.setActionHandler('pause', () => {
+        if (isPlayingRef.current) remoteControlActionsRef.current.togglePlay?.()
+      })
+      navigator.mediaSession.setActionHandler('nexttrack', () => {
+        remoteControlActionsRef.current.handleSkip?.()
+      })
+    } catch {}
+    return () => {
+      try {
+        navigator.mediaSession.setActionHandler('play', null)
+        navigator.mediaSession.setActionHandler('pause', null)
+        navigator.mediaSession.setActionHandler('nexttrack', null)
+      } catch {}
+    }
+  }, [])
+
+  // Protección de segundo plano y cambio de pantalla en tablets:
+  // 1) Si el navegador intenta pausar al minimizar, intenta reanudar (funciona en modo Escritorio / Firefox / Brave)
+  // 2) Al volver a la pestaña, re-activa Wake Lock y reanuda automáticamente si la pausa fue forzada por el sistema
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        if (isPlayingRef.current && !manualPausedRef.current && !isOfflineModeRef.current) {
+          if (backgroundResumeTimerRef.current) clearTimeout(backgroundResumeTimerRef.current)
+          backgroundResumeTimerRef.current = setTimeout(() => {
+            if (!manualPausedRef.current && !isOfflineModeRef.current) {
+              const activePlayer = getActivePlayer()
+              try {
+                if (activePlayer?.getPlayerState?.() === 2) {
+                  activePlayer.playVideo?.()
+                }
+              } catch {}
+            }
+          }, 350)
+        }
+        return
+      }
+
+      // Al regresar a la pestaña (visible)
+      if (backgroundResumeTimerRef.current) {
+        clearTimeout(backgroundResumeTimerRef.current)
+        backgroundResumeTimerRef.current = null
+      }
+
+      if (!manualPausedRef.current) {
+        requestWakeLock()
+      }
+
+      if (!isOfflineModeRef.current && !manualPausedRef.current && currentTrackRef.current) {
+        const activePlayer = getActivePlayer()
+        try {
+          const st = activePlayer?.getPlayerState?.()
+          if (st === 0) {
+            // La canción terminó mientras el temporizador estaba ralentizado en segundo plano
+            handleTrackEndedRef.current?.()
+          } else if (st === 2 || st === 5 || st === -1) {
+            activePlayer.playVideo?.()
+          }
+        } catch {}
+      }
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      if (backgroundResumeTimerRef.current) clearTimeout(backgroundResumeTimerRef.current)
+      releaseWakeLock()
+    }
+  }, [])
 
   useEffect(() => {
     return () => {
@@ -1641,6 +1785,26 @@ export default function PlayerPage() {
           }
         }
       } else if (state === 2) {
+        // Si la tablet/navegador pausó el video automáticamente al cambiar de pestaña/app sin que el dueño pausara,
+        // intentar reanudar de inmediato (y no marcarlo como pausa manual)
+        if (
+          document.hidden &&
+          !manualPausedRef.current &&
+          !isOfflineModeRef.current &&
+          standbyStateRef.current !== 'fading'
+        ) {
+          const activePlayer = playersRef.current[deckKey]
+          setTimeout(() => {
+            if (!manualPausedRef.current && !isOfflineModeRef.current) {
+              try {
+                if (activePlayer?.getPlayerState?.() === 2) {
+                  activePlayer.playVideo?.()
+                }
+              } catch {}
+            }
+          }, 250)
+          return
+        }
         if (standbyStateRef.current !== 'fading') {
           setIsPlaying(false)
         }
@@ -1984,7 +2148,13 @@ export default function PlayerPage() {
   }
 
   return (
-    <div className="min-h-screen bg-dark-950 text-white flex flex-col justify-between p-4 lg:p-8 font-sans selection:bg-beer-500">
+    <div
+      className={
+        isMinimized
+          ? 'fixed bottom-4 right-4 z-50 w-72 sm:w-80 rounded-2xl bg-dark-100/95 backdrop-blur-xl border border-beer-500/40 shadow-2xl shadow-black/70 overflow-hidden text-white font-sans'
+          : 'min-h-screen bg-dark-950 text-white flex flex-col justify-between p-4 lg:p-8 font-sans selection:bg-beer-500'
+      }
+    >
       {/* Reproductor de Audio Local para Modo Respaldo Offline (sin internet) */}
       <audio
         ref={offlineAudioRef}
@@ -2000,8 +2170,47 @@ export default function PlayerPage() {
         className="hidden"
       />
 
+      {/* Cabecera compacta solo cuando está en modo Mini-Reproductor flotante (navegando en Panel Admin) */}
+      <div
+        className={
+          isMinimized
+            ? 'flex items-center justify-between gap-2 px-3 py-2 bg-dark-50/90 border-b border-white/10'
+            : 'hidden'
+        }
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className={`w-2 h-2 rounded-full shrink-0 ${
+              isPlaying ? 'bg-green-400 animate-pulse' : 'bg-amber-400'
+            }`}
+          />
+          <span className="text-xs font-bold text-white truncate">
+            {currentTrack?.songs?.title || 'Reproductor Activo'}
+          </span>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          <Link
+            to={`/player/${businessSlug}`}
+            className="p-1.5 rounded-lg bg-beer-500/20 hover:bg-beer-500/30 text-beer-300 transition-colors"
+            title="Volver a pantalla completa del Reproductor"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </Link>
+          {onCloseMinimized && (
+            <button
+              type="button"
+              onClick={onCloseMinimized}
+              className="p-1.5 rounded-lg bg-white/5 hover:bg-red-500/20 text-gray-400 hover:text-red-300 transition-colors"
+              title="Detener y cerrar reproductor"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Barra Superior */}
-      <header className="flex items-center justify-between border-b border-white/10 pb-4">
+      <header className={isMinimized ? 'hidden' : 'flex items-center justify-between border-b border-white/10 pb-4'}>
         <div className="flex items-center gap-4">
           <Logo
             size="md"
@@ -2022,6 +2231,15 @@ export default function PlayerPage() {
                 : !isOnline
                 ? 'Sin conexión a internet'
                 : 'Reproductor Central del Bar Activo'}
+              {wakeLockActive && (
+                <span
+                  className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-green-500/15 border border-green-500/30 text-[10px] text-green-300"
+                  title="La pantalla de la tablet permanecerá encendida automáticamente mientras suena la música"
+                >
+                  <Sun className="w-3 h-3" />
+                  Pantalla activa
+                </span>
+              )}
             </p>
           </div>
         </div>
@@ -2083,34 +2301,52 @@ export default function PlayerPage() {
       </header>
 
       {/* Aviso si hay otro Reproductor abierto para el mismo bar (evita cortes entre pestañas/equipos) */}
-      {duplicatePlayerWarning && (
-        <div className="mt-4 px-4 py-3 rounded-2xl bg-amber-500/15 border border-amber-500/40 text-amber-200 flex items-center justify-between gap-3 text-xs sm:text-sm">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
-            <span>
-              <strong>Detectamos otro Reproductor abierto para este bar</strong> (en otra pestaña o dispositivo).
-              Deja abierto solo uno para evitar que las canciones se corten; en celulares usa el{' '}
-              <Link to={`/remote/${businessSlug}`} className="underline font-bold text-amber-300 hover:text-white">
-                Control Remoto
-              </Link>.
-            </span>
+      <div className={!isMinimized && duplicatePlayerWarning ? 'mt-4' : 'hidden'}>
+        {duplicatePlayerWarning && (
+          <div className="px-4 py-3 rounded-2xl bg-amber-500/15 border border-amber-500/40 text-amber-200 flex items-center justify-between gap-3 text-xs sm:text-sm">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
+              <span>
+                <strong>Detectamos otro Reproductor abierto para este bar</strong> (en otra pestaña o dispositivo).
+                Deja abierto solo uno para evitar que las canciones se corten; en celulares usa el{' '}
+                <Link to={`/remote/${businessSlug}`} className="underline font-bold text-amber-300 hover:text-white">
+                  Control Remoto
+                </Link>.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDuplicatePlayerWarning(false)}
+              className="p-1.5 rounded-lg hover:bg-white/10 text-amber-300 shrink-0"
+              title="Ocultar aviso"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setDuplicatePlayerWarning(false)}
-            className="p-1.5 rounded-lg hover:bg-white/10 text-amber-300 shrink-0"
-            title="Ocultar aviso"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+        )}
+      </div>
 
-      {/* Contenido Principal: Dos Columnas */}
-      <main className="grid grid-cols-1 lg:grid-cols-12 gap-6 my-6 flex-1 items-start">
+      {/* Contenido Principal: Dos Columnas (mantiene la misma jerarquía DOM en modo Mini-Player para no recargar YouTube) */}
+      <main
+        className={
+          isMinimized
+            ? 'flex flex-col'
+            : 'grid grid-cols-1 lg:grid-cols-12 gap-6 my-6 flex-1 items-start'
+        }
+      >
         {/* Columna Izquierda: Video YouTube + Controles */}
-        <div className="lg:col-span-7 xl:col-span-8 flex flex-col gap-4">
-          <div className="relative aspect-video w-full rounded-3xl overflow-hidden bg-black border border-beer-500/30 shadow-2xl shadow-beer/10">
+        <div
+          className={
+            isMinimized ? 'flex flex-col' : 'lg:col-span-7 xl:col-span-8 flex flex-col gap-4'
+          }
+        >
+          <div
+            className={
+              isMinimized
+                ? 'relative aspect-video w-full overflow-hidden bg-black'
+                : 'relative aspect-video w-full rounded-3xl overflow-hidden bg-black border border-beer-500/30 shadow-2xl shadow-beer/10'
+            }
+          >
             {/* Doble Deck YouTube (A y B) para precarga silenciosa y transición DJ sin silencios */}
             <div
               className={`absolute inset-0 w-full h-full transition-opacity duration-1000 ${
@@ -2214,8 +2450,42 @@ export default function PlayerPage() {
             )}
           </div>
 
+          {/* Controles compactos en modo Mini-Player flotante */}
+          {isMinimized && (
+            <div className="flex items-center justify-between gap-2 px-3 py-2 bg-dark-50/90 border-t border-white/10">
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] text-gray-400 truncate">
+                  {currentTrack?.songs?.artist || businessName}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  onClick={togglePlay}
+                  className="w-8 h-8 rounded-xl bg-beer-gradient text-dark-200 flex items-center justify-center active:scale-95 transition-all"
+                  title={isPlaying ? 'Pausar' : 'Reanudar'}
+                >
+                  {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
+                </button>
+                <button
+                  onClick={handleSkip}
+                  className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center active:scale-95 transition-all"
+                  title="Siguiente canción"
+                >
+                  <SkipForward className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={toggleMute}
+                  className="w-8 h-8 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 flex items-center justify-center transition-all"
+                  title={isMuted ? 'Activar sonido' : 'Silenciar'}
+                >
+                  {isMuted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Tarjeta de controles y tema sonando */}
-          {currentTrack && (
+          {!isMinimized && currentTrack && (
             <div className="card p-5 bg-dark-50/90 border-white/10 rounded-3xl flex flex-col sm:flex-row items-center justify-between gap-4">
               <div className="flex items-center gap-4 min-w-0 w-full sm:w-auto">
                 <div className="w-14 h-14 rounded-2xl overflow-hidden flex-shrink-0 bg-black border border-white/10">
@@ -2305,7 +2575,13 @@ export default function PlayerPage() {
         </div>
 
         {/* Columna Derecha: Próximos Turnos */}
-        <div className="lg:col-span-5 xl:col-span-4 card p-5 bg-dark-50/80 border-white/10 rounded-3xl h-full flex flex-col">
+        <div
+          className={
+            isMinimized
+              ? 'hidden'
+              : 'lg:col-span-5 xl:col-span-4 card p-5 bg-dark-50/80 border-white/10 rounded-3xl h-full flex flex-col'
+          }
+        >
           <div className="flex items-center justify-between pb-3 border-b border-white/10 mb-4">
             <h2 className="font-display font-bold text-base text-white flex items-center gap-2">
               <Radio className="w-4 h-4 text-beer-500" />
@@ -2772,7 +3048,13 @@ export default function PlayerPage() {
       )}
 
       {/* Footer */}
-      <footer className="text-center text-xs text-gray-500 pt-2 border-t border-white/5 flex flex-col sm:flex-row items-center justify-between gap-2">
+      <footer
+        className={
+          isMinimized
+            ? 'hidden'
+            : 'text-center text-xs text-gray-500 pt-2 border-t border-white/5 flex flex-col sm:flex-row items-center justify-between gap-2'
+        }
+      >
         <span>{businessName} • Computador Central de Sonido</span>
         <span className="text-gray-400">
           Powered by <strong className="text-beer-400">CJ Systems</strong> — Ing. Ciro José
