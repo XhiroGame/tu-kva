@@ -70,6 +70,9 @@ class YouTubeProvider extends MusicProvider {
     return detailedVideos
       .filter((v) => {
         if (v.status?.embeddable === false) return false
+        const region = v.contentDetails?.regionRestriction
+        if (region?.blocked?.includes('CO')) return false
+        if (Array.isArray(region?.allowed) && !region.allowed.includes('CO')) return false
         const seconds = parseIsoDuration(v.contentDetails?.duration)
         if (!seconds || seconds <= MIN_SECONDS || seconds > MAX_SECONDS) return false
         const titleLower = (v.snippet?.title || '').toLowerCase()

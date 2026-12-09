@@ -111,7 +111,15 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
   const isTransitioningRef = useRef(false)
   const loadedVideoIdRef = useRef(null)
   const lastEndedVideoIdRef = useRef(null)
-  const recentPlayedIdsRef = useRef([])
+  const recentPlayedIdsRef = useRef((() => {
+    try {
+      const saved = sessionStorage.getItem(`cj_recent_played_${businessSlug}`)
+      const parsed = saved ? JSON.parse(saved) : []
+      return Array.isArray(parsed) ? parsed.slice(0, 40) : []
+    } catch {
+      return []
+    }
+  })())
   const completedQueueIdsRef = useRef(new Set())
   const handleTrackEndedRef = useRef(null)
   const onErrorHandlerRef = useRef(null)
@@ -644,12 +652,16 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
     }
   }, [businessSlug])
 
-  // Registrar ID de canción reproducida para no repetirla inmediatamente en modo aleatorio
+  // Registrar ID de canción reproducida para no repetirla en modo aleatorio (memoria + sessionStorage, últimos 40)
   const recordPlayedSongId = (videoId) => {
     if (!videoId) return
     const idStr = String(videoId)
     const filtered = recentPlayedIdsRef.current.filter((id) => id !== idStr)
-    recentPlayedIdsRef.current = [idStr, ...filtered].slice(0, 15)
+    const updated = [idStr, ...filtered].slice(0, 40)
+    recentPlayedIdsRef.current = updated
+    try {
+      sessionStorage.setItem(`cj_recent_played_${businessSlug}`, JSON.stringify(updated))
+    } catch {}
   }
 
   // Cargar y reproducir un video de forma segura en el deck activo de YouTube
@@ -717,9 +729,31 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
 
       const validSongs = songs.filter((s) => {
         const sid = String(s.provider_song_id || '')
-        return sid && sid !== String(currentVid || '') && !failedVideoIdsRef.current.has(sid)
+        return (
+          sid &&
+          sid !== String(currentVid || '') &&
+          !failedVideoIdsRef.current.has(sid) &&
+          !recentPlayedIdsRef.current.slice(0, 10).includes(sid)
+        )
       })
-      const pool = validSongs.length > 0 ? validSongs : songs
+
+      let pool = validSongs
+      if (pool.length === 0) {
+        // Si todo el pool inicial coincidía con recientes, buscar catálogo más amplio y excluir estrictamente el video actual
+        try {
+          const extraRes = await searchSongs('exitos populares musica bar canciones', { limit: 30 })
+          pool = (extraRes?.data || []).filter((s) => {
+            const sid = String(s.provider_song_id || '')
+            return sid && sid !== String(currentVid || '') && !failedVideoIdsRef.current.has(sid)
+          })
+        } catch {}
+      }
+      if (pool.length === 0) {
+        pool = songs.filter((s) => {
+          const sid = String(s.provider_song_id || '')
+          return sid && sid !== String(currentVid || '') && !failedVideoIdsRef.current.has(sid)
+        })
+      }
       if (pool.length === 0) return null
 
       const randomSong = pool[Math.floor(Math.random() * pool.length)]
@@ -820,8 +854,9 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
       try {
         standbyPlayer.mute?.()
         standbyPlayer.setVolume?.(0)
+        // NO llamar playVideo() justo después de loadVideoById(): loadVideoById ya inicia la carga/reproducción
+        // y llamar playVideo() antes de cambiar el video podía despertar la canción anterior que quedó en ese deck
         standbyPlayer.loadVideoById(candidateVid)
-        standbyPlayer.playVideo?.()
       } catch (err) {
         console.warn('Error precargando siguiente video en deck standby:', err)
         preloadedNextTrackRef.current = null
@@ -899,6 +934,7 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
         crossfadeIntervalRef.current = null
       }
       try {
+        outgoingPlayer?.stopVideo?.()
         outgoingPlayer?.pauseVideo?.()
         outgoingPlayer?.mute?.()
         outgoingPlayer?.setVolume?.(0)
@@ -985,17 +1021,24 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
     crossfadeContextRef.current = ctx
 
     try {
+      const targetVid = String(nextTrack.songs.provider_song_id)
+      const loadedOnIncoming = String(incomingPlayer.getVideoData?.()?.video_id || '')
       incomingPlayer.setVolume?.(0)
       if (isMutedRef.current) {
         incomingPlayer.mute?.()
       } else {
         incomingPlayer.unMute?.()
       }
-      incomingPlayer.seekTo?.(0, true)
-      incomingPlayer.playVideo?.()
+      // Verificar que el deck entrante realmente tenga el video nuevo (y no uno anterior)
+      if (loadedOnIncoming !== targetVid) {
+        incomingPlayer.loadVideoById(targetVid)
+      } else {
+        incomingPlayer.seekTo?.(0, true)
+        incomingPlayer.playVideo?.()
+      }
 
-      // Si el deck de reserva ya estaba en estado PLAYING (1), comenzar la mezcla de inmediato
-      if (incomingPlayer.getPlayerState?.() === 1) {
+      // Si el deck de reserva ya estaba en estado PLAYING (1) con el video correcto, comenzar la mezcla de inmediato
+      if (loadedOnIncoming === targetVid && incomingPlayer.getPlayerState?.() === 1) {
         commitCrossfadeVolumeRamp(ctx, false)
         return true
       }
@@ -1765,7 +1808,14 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
       // Eventos del deck de reserva (standby): controla precarga silenciosa e inicio del crossfade
       if (deckKey !== activeDeckRef.current) {
         const standbyPlayer = playersRef.current[deckKey]
+        const expectedPreloadVid = String(preloadedNextTrackRef.current?.songs?.provider_song_id || '')
+        const actualStandbyVid = String(standbyPlayer?.getVideoData?.()?.video_id || '')
+        const standbyMatchesExpected =
+          !expectedPreloadVid || !actualStandbyVid || actualStandbyVid === expectedPreloadVid
+
         if (standbyStateRef.current === 'prebuffering' && state === 1) {
+          // Ignorar eventos rezagados de un video viejo que todavía se estaba descargando de este deck
+          if (!standbyMatchesExpected) return
           // Ya está 100% buffereado en RAM: pausar en el segundo 0 en silencio absoluto listo para entrar al instante
           try {
             standbyPlayer?.mute?.()
@@ -1786,6 +1836,10 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
           state === 1 &&
           crossfadeContextRef.current?.incomingDeck === deckKey
         ) {
+          const expectedIncomingVid = String(crossfadeContextRef.current?.incomingTrack?.songs?.provider_song_id || '')
+          if (expectedIncomingVid && actualStandbyVid && actualStandbyVid !== expectedIncomingVid) {
+            return
+          }
           // El siguiente video arrancó: comenzar el crossfade suave de volumen ahora mismo
           commitCrossfadeVolumeRamp(crossfadeContextRef.current, false)
         }

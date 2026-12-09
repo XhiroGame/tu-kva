@@ -48,8 +48,9 @@ export async function reportBlockedSong(req, res) {
   try {
     const { provider_song_id, errorCode } = req.body || {}
     const idStr = String(provider_song_id || '').trim()
-    if (!idStr) {
-      return res.status(400).json({ success: false, message: 'provider_song_id requerido' })
+    // Solo aceptar IDs reales de YouTube (11 caracteres alfanuméricos/-/_) para no contaminar la lista con IDs offline
+    if (!idStr || !/^[a-zA-Z0-9_-]{11}$/.test(idStr)) {
+      return res.status(400).json({ success: false, message: 'provider_song_id de YouTube inválido' })
     }
 
     blockedVideoIds.add(idStr)
@@ -209,14 +210,22 @@ export async function searchSongs(req, res) {
         dbMatches = matchedRows || []
       }
 
-      // Si ya tenemos suficientes coincidencias en Supabase, responder instantáneamente (< 150ms)
+      // Si ya tenemos suficientes coincidencias verificadas en Supabase, responder instantáneamente (< 150ms)
       if (dbMatches.length >= 6) {
         results = dbMatches
       } else {
-        // 4. Complementar con YouTube sin descartar lo que ya encontramos en Supabase
+        // 4. Complementar con YouTube PRIORIZANDO las canciones ya verificadas en Supabase (dbMatches primero)
+        // y relegando canales VEVO/disqueras (mayor tasa de Error 150) debajo de versiones comprobadas/letra/audio
         const ytResults = await searchYouTubeWithTimeout(query, { limit, offset })
+        const scoreReliability = (song) => {
+          const text = `${song.title || ''} ${song.artist || ''}`.toLowerCase()
+          if (/\bvevo\b|sony music|universal music|warner music/.test(text)) return -1
+          if (/\bletra\b|\blyrics\b|\baudio\b|\ben vivo\b|\btopic\b/.test(text)) return 1
+          return 0
+        }
+        const sortedYt = [...ytResults].sort((a, b) => scoreReliability(b) - scoreReliability(a))
         const seen = new Set()
-        results = [...ytResults, ...dbMatches].filter((s) => {
+        results = [...dbMatches, ...sortedYt].filter((s) => {
           const id = String(s.provider_song_id || '')
           if (!id || seen.has(id)) return false
           seen.add(id)
@@ -373,8 +382,10 @@ export async function getSmartFallbackSongs(req, res) {
       ? Math.min(Math.max(parsedLimit, 1), 50)
       : 15
 
-    // Si hay canciones más sonadas disponibles en el historial del bar, usar el Top solicitado (por defecto 15)
-    if (filteredMostPlayed.length > 0) {
+    // Si hay suficientes canciones más sonadas disponibles en el historial del bar (al menos 3 distintas),
+    // usar el Top solicitado; si quedan menos de 3 tras excluir recientes, complementar con el catálogo global
+    // para que el modo aleatorio NUNCA entre en bucle repitiendo 1 o 2 temas.
+    if (filteredMostPlayed.length >= 3) {
       const topPool = filteredMostPlayed.slice(0, resultLimit)
       return res.json({
         success: true,
@@ -384,8 +395,7 @@ export async function getSmartFallbackSongs(req, res) {
       })
     }
 
-    // 3. Si solo había 1 canción en el historial (y está en excludeIds) o aún no hay historial,
-    // buscar en el catálogo local de canciones guardadas en Supabase (tabla songs)
+    // 3. Complementar o usar el catálogo global verificado guardado en Supabase (tabla songs)
     const { data: cachedSongs } = await supabaseAdmin
       .from('songs')
       .select('*')
@@ -394,18 +404,24 @@ export async function getSmartFallbackSongs(req, res) {
       .lte('duration', 600)
       .gt('duration', 60)
       .order('created_at', { ascending: false })
-      .limit(30)
+      .limit(50)
 
+    const seenFallback = new Set(filteredMostPlayed.map((s) => String(s.provider_song_id)))
     const validCachedSongs = (cachedSongs || []).filter(
-      (s) => s.provider_song_id && !isSongBlocked(s) && !excludeIds.has(String(s.provider_song_id))
+      (s) =>
+        s.provider_song_id &&
+        !isSongBlocked(s) &&
+        !excludeIds.has(String(s.provider_song_id)) &&
+        !seenFallback.has(String(s.provider_song_id))
     )
 
-    if (validCachedSongs.length >= 3) {
+    const combinedPool = [...filteredMostPlayed, ...validCachedSongs]
+    if (combinedPool.length >= 3) {
       return res.json({
         success: true,
-        source: 'cached_popular',
+        source: filteredMostPlayed.length > 0 ? 'most_played_plus_catalog' : 'cached_popular',
         detectedStyle: 'Favoritas del catálogo del bar',
-        data: validCachedSongs.slice(0, 15),
+        data: combinedPool.slice(0, resultLimit),
       })
     }
 
