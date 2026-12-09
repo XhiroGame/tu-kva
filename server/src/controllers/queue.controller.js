@@ -97,11 +97,18 @@ export async function getQueue(req, res) {
     let currentTrack = queue.find((item) => item.status === 'playing') || null
     const pendingQueue = queue.filter((item) => item.status === 'pending')
 
+    const hb = playerHeartbeatMap.get(business.id)
+    const isPlayerConnected = Boolean(hb && Date.now() - hb.lastSeen < 20000)
+    const isPlayerActive = Boolean(isPlayerConnected && hb.isPlaying)
+    const isPlayerRequest = req.query.role === 'player'
+
     // Auto-expirar canción "playing" si el reproductor del bar se cerró y ya superó su duración (+ 2 min margen)
+    // Si el reproductor sigue conectado (ej. dueño pausó brevemente para hablar), dar 15 min de margen antes de expirar
     if (currentTrack) {
       const startedAt = new Date(currentTrack.played_at || currentTrack.requested_at).getTime()
       const trackDurationSec = Number(currentTrack.songs?.duration) || 360
-      const maxValidMs = (trackDurationSec + 120) * 1000
+      const marginSec = isPlayerConnected ? 900 : 120
+      const maxValidMs = (trackDurationSec + marginSec) * 1000
 
       if (!isNaN(startedAt) && Date.now() - startedAt > maxValidMs) {
         await supabaseAdmin
@@ -111,10 +118,6 @@ export async function getQueue(req, res) {
         currentTrack = null
       }
     }
-
-    const hb = playerHeartbeatMap.get(business.id)
-    const isPlayerActive = Boolean(hb && Date.now() - hb.lastSeen < 20000 && hb.isPlaying)
-    const isPlayerRequest = req.query.role === 'player'
 
     // Para clientes en mesa:
     // - Si hay pedido de mesa en estado 'playing' y el reproductor está activo, mostrarlo.
@@ -275,26 +278,67 @@ export async function addToQueue(req, res) {
       }
     }
 
-    // 6. Asegurar que la canción esté registrada en la tabla songs
-    const { data: savedSong, error: songError } = await supabaseAdmin
-      .from('songs')
-      .upsert(
-        {
-          provider: song.provider || 'youtube',
-          provider_song_id: String(song.provider_song_id),
-          title: song.title,
-          artist: song.artist,
-          album: song.album || null,
-          thumbnail_url: song.thumbnail_url,
-          duration: song.duration || 0,
-          stream_url: song.stream_url,
-        },
-        { onConflict: 'provider,provider_song_id' }
-      )
-      .select('id')
-      .single()
+    // 6. Verificar lista negra global (BLOCKED_EMBED) y registrar la canción SIN sobrescribir nunca un bloqueo
+    const providerName = song.provider || 'youtube'
+    const providerSongId = String(song.provider_song_id)
 
-    if (songError) throw songError
+    const { data: existingSong } = await supabaseAdmin
+      .from('songs')
+      .select('id, stream_url')
+      .eq('provider', providerName)
+      .eq('provider_song_id', providerSongId)
+      .maybeSingle()
+
+    if (existingSong?.stream_url === 'BLOCKED_EMBED') {
+      return res.status(400).json({
+        success: false,
+        code: 'SONG_BLOCKED',
+        message: 'Este video está restringido por derechos de autor en YouTube. Prueba buscando otra versión (letra o audio).',
+      })
+    }
+
+    let savedSong = existingSong
+    if (!savedSong) {
+      const { data: insertedSong, error: songError } = await supabaseAdmin
+        .from('songs')
+        .upsert(
+          {
+            provider: providerName,
+            provider_song_id: providerSongId,
+            title: song.title,
+            artist: song.artist,
+            album: song.album || null,
+            thumbnail_url: song.thumbnail_url,
+            duration: song.duration || 0,
+            stream_url: song.stream_url,
+          },
+          { onConflict: 'provider,provider_song_id', ignoreDuplicates: true }
+        )
+        .select('id, stream_url')
+        .maybeSingle()
+
+      if (songError) throw songError
+
+      if (insertedSong) {
+        savedSong = insertedSong
+      } else {
+        const { data: fetchedAfterConflict, error: refetchErr } = await supabaseAdmin
+          .from('songs')
+          .select('id, stream_url')
+          .eq('provider', providerName)
+          .eq('provider_song_id', providerSongId)
+          .single()
+        if (refetchErr) throw refetchErr
+        if (fetchedAfterConflict?.stream_url === 'BLOCKED_EMBED') {
+          return res.status(400).json({
+            success: false,
+            code: 'SONG_BLOCKED',
+            message: 'Este video está restringido por derechos de autor en YouTube. Prueba buscando otra versión (letra o audio).',
+          })
+        }
+        savedSong = fetchedAfterConflict
+      }
+    }
 
     // 7. Calcular la siguiente posición en la cola
     const { data: maxPositionData } = await supabaseAdmin

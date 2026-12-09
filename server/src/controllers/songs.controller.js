@@ -13,8 +13,8 @@ const blockedVideoIds = new Set()
 let blockedLoadedAt = 0
 
 async function ensureBlockedListLoaded() {
-  // Refrescar lista negra desde Supabase cada 10 minutos
-  if (Date.now() - blockedLoadedAt < 10 * 60 * 1000 && blockedLoadedAt > 0) return
+  // Refrescar lista negra global desde Supabase cada 2 minutos
+  if (Date.now() - blockedLoadedAt < 2 * 60 * 1000 && blockedLoadedAt > 0) return
   try {
     const { data } = await supabaseAdmin
       .from('songs')
@@ -171,7 +171,7 @@ export async function searchSongs(req, res) {
         .from('songs')
         .select('*')
         .eq('provider', 'youtube')
-        .neq('provider', 'cj_branding')
+        .neq('stream_url', 'BLOCKED_EMBED')
         .lt('duration', 600)
         .gt('duration', 30)
         .order('created_at', { ascending: false })
@@ -200,6 +200,7 @@ export async function searchSongs(req, res) {
           .from('songs')
           .select('*')
           .neq('provider', 'cj_branding')
+          .neq('stream_url', 'BLOCKED_EMBED')
           .or(`title.ilike.%${safeQuery}%,artist.ilike.%${safeQuery}%`)
           .lt('duration', 600)
           .gt('duration', 30)
@@ -389,6 +390,7 @@ export async function getSmartFallbackSongs(req, res) {
       .from('songs')
       .select('*')
       .eq('provider', 'youtube')
+      .neq('stream_url', 'BLOCKED_EMBED')
       .lte('duration', 600)
       .gt('duration', 60)
       .order('created_at', { ascending: false })

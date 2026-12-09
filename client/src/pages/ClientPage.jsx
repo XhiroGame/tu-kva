@@ -406,6 +406,17 @@ export default function ClientPage() {
       }
     } catch (error) {
       toast.error(error.message || 'No se pudo agregar la canción')
+      // Si el video fue bloqueado recientemente por derechos de autor, quitarlo de pantalla y caché local al instante
+      if (error?.data?.code === 'SONG_BLOCKED') {
+        const blockedId = String(song.provider_song_id)
+        setSearchResults((prev) => prev.filter((s) => String(s.provider_song_id) !== blockedId))
+        for (const [k, list] of clientSearchCache.current.entries()) {
+          clientSearchCache.current.set(
+            k,
+            (list || []).filter((s) => String(s.provider_song_id) !== blockedId)
+          )
+        }
+      }
       setRecentRequests(getRecentRequests(windowMinutesLimit, businessSlug))
     } finally {
       setAddingSongId(null)
