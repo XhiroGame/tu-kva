@@ -11,7 +11,7 @@ import {
 import toast from 'react-hot-toast'
 
 import Logo from '@/components/ui/Logo'
-import { formatDuration } from '@/components/queue/SongCard'
+import { formatDuration, getSongBadges } from '@/components/queue/SongCard'
 import { getQueue, updateQueueItem, removeFromQueue, reorderQueue, sendPlayerHeartbeat, getSmartFallback, searchSongs, addToQueue, reportBlockedSong } from '@/lib/api'
 import { supabase } from '@/lib/supabase'
 import { applyBusinessTheme } from '@/lib/theme'
@@ -2390,7 +2390,7 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
           {/* Botón para abrir el Buscador del Bar / DJ */}
           <button
             onClick={() => setIsSearchOpen(true)}
-            className="flex items-center gap-2 px-4 py-2 rounded-2xl bg-beer-gradient text-dark-200 font-bold text-xs sm:text-sm hover:brightness-110 active:scale-95 transition-all shadow-md shadow-beer/20"
+            className="flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-2xl bg-beer-gradient text-dark-200 font-bold text-xs sm:text-sm hover:brightness-110 active:scale-95 transition-all shadow-lg shadow-beer/25"
           >
             <Search className="w-4 h-4" />
             <span>Buscar Música (Bar / DJ)</span>
@@ -2785,7 +2785,7 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
       {/* MODAL DEL BUSCADOR PARA EL PERSONAL DEL BAR / DJ */}
       {!isMinimized && isSearchOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-hidden">
-          <div className="bg-dark-100 border border-beer-500/40 rounded-3xl w-full max-w-2xl max-h-[86dvh] flex flex-col overflow-hidden shadow-2xl shadow-beer/20 animate-scale-up">
+          <div className="bg-dark-100 border border-beer-500/40 rounded-3xl w-full max-w-5xl max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl shadow-beer/20 animate-scale-up">
             {/* Cabecera del Modal */}
             <div className="p-4 border-b border-white/10 flex items-center justify-between gap-2 flex-shrink-0">
               <div className="flex items-center gap-2 text-beer-400 font-bold min-w-0">
@@ -2800,16 +2800,16 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
               </button>
             </div>
 
-            {/* Input de Búsqueda */}
+            {/* Input de Búsqueda Destacado */}
             <div className="p-4 border-b border-white/10 bg-dark-50 flex-shrink-0">
               <div className="relative w-full">
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-beer-500" />
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-beer-400" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Buscar cualquier canción, artista o género para el bar..."
-                  className="input-field pl-11 pr-11 py-3.5 text-base w-full min-w-0"
+                  className="input-field pl-11 pr-11 py-3.5 text-base w-full min-w-0 bg-dark-100 border-2 border-beer-500/50 focus:border-beer-400 shadow-lg shadow-beer/10"
                   autoFocus
                 />
                 {isSearching && (
@@ -2818,53 +2818,77 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
               </div>
             </div>
 
-            {/* Resultados de Búsqueda */}
-            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y p-3 sm:p-4 space-y-2.5">
+            {/* Resultados de Búsqueda en Grid 16:9 */}
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y p-3 sm:p-4">
               {searchResults.length > 0 ? (
-                searchResults.map((song) => (
-                  <div
-                    key={song.provider_song_id}
-                    className="flex items-center justify-between p-2.5 sm:p-3 gap-2.5 sm:gap-3 bg-dark-50 border border-white/5 hover:border-beer-500/30 rounded-2xl transition-all w-full max-w-full overflow-hidden"
-                  >
-                    <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl overflow-hidden bg-black flex-shrink-0">
-                      <img
-                        src={song.thumbnail_url}
-                        alt="Mini"
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                    <div className="flex-1 min-w-0 overflow-hidden">
-                      <h4 className="font-semibold text-xs sm:text-sm text-white line-clamp-1 break-words">
-                        {song.title}
-                      </h4>
-                      <p className="text-[11px] sm:text-xs text-gray-400 truncate">
-                        {song.artist} • {formatDuration(song.duration)}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2 flex-shrink-0">
-                      <button
-                        onClick={() => handlePlayNow(song)}
-                        disabled={Boolean(busySongActionId)}
-                        className="flex items-center gap-1 px-3 py-2 rounded-xl bg-beer-gradient text-dark-200 text-xs font-bold hover:brightness-110 active:scale-95 transition-all shadow-sm shadow-beer/30 disabled:opacity-50 disabled:cursor-not-allowed"
-                        title="Interrumpir y sonar de inmediato"
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {searchResults.map((song) => {
+                    const badges = getSongBadges(song.title)
+                    return (
+                      <div
+                        key={song.provider_song_id}
+                        className="flex flex-col justify-between p-3 gap-3 bg-dark-50 border border-white/10 hover:border-beer-500/40 rounded-2xl transition-all w-full max-w-full overflow-hidden"
                       >
-                        <Zap className="w-3.5 h-3.5 fill-current" />
-                        <span>{busySongActionId === `play-${song.provider_song_id}` ? 'Cargando...' : 'Sonar Ya'}</span>
-                      </button>
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div className="relative w-32 h-20 sm:w-36 sm:h-20 rounded-xl overflow-hidden bg-black border border-white/10 flex-shrink-0">
+                            <img
+                              src={song.thumbnail_url}
+                              alt={song.title}
+                              className="w-full h-full object-cover"
+                            />
+                            {song.duration > 0 && (
+                              <span className="absolute bottom-1 right-1 bg-black/85 px-1.5 py-0.5 rounded text-[10px] font-bold font-mono text-white leading-none">
+                                {formatDuration(song.duration)}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex-1 min-w-0 overflow-hidden">
+                            <h4 className="font-bold text-sm text-white line-clamp-2 break-words leading-snug">
+                              {song.title}
+                            </h4>
+                            <p className="text-xs text-gray-400 truncate mt-1">
+                              {song.artist}
+                            </p>
+                            {badges.length > 0 && (
+                              <div className="flex items-center gap-1 flex-wrap mt-1.5">
+                                {badges.map((badge) => (
+                                  <span
+                                    key={badge}
+                                    className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-beer-500/15 text-beer-400 border border-beer-500/25 leading-none"
+                                  >
+                                    {badge}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
 
-                      <button
-                        onClick={() => handleAddToQueue(song)}
-                        disabled={Boolean(busySongActionId)}
-                        className="flex items-center gap-1 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                        title="Agregar al final de la fila"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>{busySongActionId === `queue-${song.provider_song_id}` ? '...' : 'A la Fila'}</span>
-                      </button>
-                    </div>
-                  </div>
-                ))
+                        <div className="flex items-center gap-2 pt-1 border-t border-white/5">
+                          <button
+                            onClick={() => handlePlayNow(song)}
+                            disabled={Boolean(busySongActionId)}
+                            className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-beer-gradient text-dark-200 text-xs font-bold hover:brightness-110 active:scale-95 transition-all shadow-sm shadow-beer/30 disabled:opacity-50 disabled:cursor-not-allowed"
+                            title="Interrumpir y sonar de inmediato"
+                          >
+                            <Zap className="w-3.5 h-3.5 fill-current" />
+                            <span>{busySongActionId === `play-${song.provider_song_id}` ? 'Cargando...' : 'Sonar Ya'}</span>
+                          </button>
+
+                          <button
+                            onClick={() => handleAddToQueue(song)}
+                            disabled={Boolean(busySongActionId)}
+                            className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                            title="Agregar al final de la fila"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>{busySongActionId === `queue-${song.provider_song_id}` ? '...' : 'A la Fila'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
               ) : searchQuery ? (
                 <p className="text-center py-10 text-gray-400 text-sm">
                   {isSearching ? 'Buscando canciones...' : 'No se encontraron resultados.'}

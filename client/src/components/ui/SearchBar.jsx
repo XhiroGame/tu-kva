@@ -34,8 +34,8 @@ export default function SearchBar({
       {/* Campo de búsqueda principal */}
       <div className="relative w-full">
         {/* Icono de búsqueda izquierdo */}
-        <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
-          <Search className="w-4 h-4 sm:w-5 sm:h-5 text-beer-500/80" />
+        <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-beer-400">
+          <Search className="w-5 h-5 text-beer-400" />
         </div>
 
         {/* Input tipo text para evitar la doble 'X' nativa de WebKit */}
@@ -48,7 +48,7 @@ export default function SearchBar({
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
-          className="w-full min-w-0 pl-10 sm:pl-11 pr-11 py-2.5 sm:py-3 bg-dark-50/90 border border-dark-border focus:border-beer-500/80 rounded-2xl text-white placeholder-gray-500 text-base focus:outline-none focus:ring-2 focus:ring-beer-500/20 transition-all shadow-inner"
+          className="w-full min-w-0 pl-11 pr-11 py-3 sm:py-3.5 bg-dark-100 border-2 border-beer-500/45 focus:border-beer-400 rounded-2xl text-white placeholder-gray-400 text-base focus:outline-none focus:ring-2 focus:ring-beer-500/25 transition-all shadow-lg shadow-beer/10"
           autoComplete="off"
           autoCorrect="off"
           autoCapitalize="none"

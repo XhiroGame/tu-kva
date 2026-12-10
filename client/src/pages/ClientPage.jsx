@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { useParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import { Search, ListMusic, Sparkles, AlertCircle, Clock, Disc3, Loader2 } from 'lucide-react'
+import { Search, ListMusic, Sparkles, AlertCircle, Clock, Disc3, Loader2, X, Plus, Check } from 'lucide-react'
 
 // Componentes UI
 import ClientHeader from '@/components/ui/ClientHeader'
 import SearchBar from '@/components/ui/SearchBar'
-import SongCard from '@/components/queue/SongCard'
+import SongCard, { formatDuration, getSongBadges } from '@/components/queue/SongCard'
 import NowPlaying from '@/components/queue/NowPlaying'
 import QueueList from '@/components/queue/QueueList'
 
@@ -66,6 +66,7 @@ export default function ClientPage() {
   const [searchResults, setSearchResults] = useState([])
   const [addedSongIds, setAddedSongIds] = useState(new Set())
   const [addingSongId, setAddingSongId] = useState(null)
+  const [previewSong, setPreviewSong] = useState(null)
 
   // Referencias de optimización para búsquedas instantáneas
   const clientSearchCache = useRef(new Map())
@@ -540,14 +541,16 @@ export default function ClientPage() {
         {/* PESTAÑA 1: BUSCADOR DE CANCIONES */}
         {activeTab === 'search' && (
           <div className="space-y-3 animate-fade-in w-full max-w-full">
-            {/* Barra de Búsqueda con Chips Rápidos */}
-            <SearchBar
-              value={searchQuery}
-              onChange={handleQueryChange}
-              onSearch={handleImmediateSearch}
-              onClear={handleClearSearch}
-              isLoading={isSearching}
-            />
+            {/* Barra de Búsqueda Fija y Destacada */}
+            <div className="sticky top-2 z-30 bg-dark-200/95 backdrop-blur-md py-1.5 -mx-1 px-1 rounded-2xl">
+              <SearchBar
+                value={searchQuery}
+                onChange={handleQueryChange}
+                onSearch={handleImmediateSearch}
+                onClear={handleClearSearch}
+                isLoading={isSearching}
+              />
+            </div>
 
             {/* Subtítulo de estado de resultados */}
             <div className="flex items-center justify-between pt-0.5 px-0.5">
@@ -588,25 +591,26 @@ export default function ClientPage() {
                   {[1, 2, 3, 4].map((idx) => (
                     <div
                       key={idx}
-                      className="flex items-center p-2.5 sm:p-3 gap-2.5 sm:gap-3 bg-dark-50/60 border border-white/5 rounded-2xl animate-pulse w-full max-w-full"
+                      className="flex items-center p-2.5 sm:p-3 gap-3 bg-dark-50/60 border border-white/5 rounded-2xl animate-pulse w-full max-w-full"
                     >
-                      <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-white/10 flex-shrink-0" />
+                      <div className="w-28 h-16 sm:w-36 sm:h-20 rounded-xl bg-white/10 flex-shrink-0" />
                       <div className="flex-1 space-y-2 min-w-0">
                         <div className="h-3.5 bg-white/10 rounded-md w-3/4" />
                         <div className="h-2.5 bg-white/5 rounded-md w-1/2" />
                       </div>
-                      <div className="w-16 sm:w-20 h-9 sm:h-10 bg-white/10 rounded-xl flex-shrink-0" />
+                      <div className="w-[72px] sm:w-[88px] h-8 sm:h-9 bg-white/10 rounded-xl flex-shrink-0" />
                     </div>
                   ))}
                 </div>
               </div>
             ) : searchResults.length > 0 ? (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {searchResults.map((song) => (
                   <SongCard
                     key={song.provider_song_id}
                     song={song}
                     onAdd={handleAddSong}
+                    onPreview={(s) => setPreviewSong(s)}
                     isAdding={addingSongId === song.provider_song_id}
                     isAdded={addedSongIds.has(song.provider_song_id)}
                   />
@@ -690,6 +694,99 @@ export default function ClientPage() {
               {queue.length} en espera
             </span>
           </button>
+        </div>
+      )}
+
+      {/* Modal de Vista Previa del Video (Móvil Cliente) */}
+      {previewSong && (
+        <div className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-dark-100 border border-beer-500/40 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl animate-scale-up">
+            <div className="p-3.5 border-b border-white/10 flex items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-beer-400">
+                Vista Previa del Video
+              </span>
+              <button
+                type="button"
+                onClick={() => setPreviewSong(null)}
+                className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white"
+                aria-label="Cerrar vista previa"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="aspect-video w-full bg-black">
+              <iframe
+                src={`https://www.youtube.com/embed/${previewSong.provider_song_id}?autoplay=1&rel=0&modestbranding=1`}
+                title={previewSong.title}
+                className="w-full h-full"
+                allow="autoplay; encrypted-media; picture-in-picture"
+                allowFullScreen
+              />
+            </div>
+
+            <div className="p-4 space-y-3">
+              <div>
+                <h4 className="font-bold text-sm text-white leading-snug">
+                  {previewSong.title}
+                </h4>
+                <p className="text-xs text-gray-400 mt-1">
+                  {previewSong.artist}
+                  {previewSong.duration > 0 ? ` • ${formatDuration(previewSong.duration)}` : ''}
+                </p>
+                {getSongBadges(previewSong.title).length > 0 && (
+                  <div className="flex items-center gap-1.5 flex-wrap mt-2">
+                    {getSongBadges(previewSong.title).map((badge) => (
+                      <span
+                        key={badge}
+                        className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-beer-500/15 text-beer-400 border border-beer-500/25"
+                      >
+                        {badge}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleAddSong(previewSong)
+                    setPreviewSong(null)
+                  }}
+                  disabled={
+                    addingSongId === previewSong.provider_song_id ||
+                    addedSongIds.has(previewSong.provider_song_id)
+                  }
+                  className={`flex-1 py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                    addedSongIds.has(previewSong.provider_song_id)
+                      ? 'bg-green-500/20 text-green-400 border border-green-500/30'
+                      : 'bg-beer-gradient text-dark-200 hover:brightness-110 shadow-md shadow-beer/20'
+                  }`}
+                >
+                  {addedSongIds.has(previewSong.provider_song_id) ? (
+                    <>
+                      <Check className="w-4 h-4" />
+                      <span>Ya en la lista</span>
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="w-4 h-4" />
+                      <span>Pedir esta canción</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewSong(null)}
+                  className="py-2.5 px-4 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

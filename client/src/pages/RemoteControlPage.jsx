@@ -23,12 +23,13 @@ import {
   LayoutDashboard,
   CheckCircle2,
   WifiOff,
+  Eye,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
 import Logo from '@/components/ui/Logo'
 import InstallPwaButton from '@/components/ui/InstallPwaButton'
-import { formatDuration } from '@/components/queue/SongCard'
+import { formatDuration, getSongBadges } from '@/components/queue/SongCard'
 import {
   getQueue,
   searchSongs,
@@ -71,6 +72,7 @@ export default function RemoteControlPage() {
   const [searchResults, setSearchResults] = useState([])
   const [isSearching, setIsSearching] = useState(false)
   const [busySongId, setBusySongId] = useState(null)
+  const [previewSong, setPreviewSong] = useState(null)
 
   const remoteChannelRef = useRef(null)
 
@@ -561,13 +563,13 @@ export default function RemoteControlPage() {
 
             <div className="p-3 border-b border-white/10 bg-dark-50 flex-shrink-0">
               <div className="relative w-full">
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-beer-500" />
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-beer-400" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Buscar canción o artista..."
-                  className="input-field pl-10 pr-10 py-3 text-base w-full min-w-0"
+                  className="input-field pl-10 pr-10 py-3 text-base w-full min-w-0 bg-dark-100 border-2 border-beer-500/50 focus:border-beer-400 shadow-lg shadow-beer/10"
                   autoFocus
                 />
                 {isSearching && (
@@ -576,46 +578,93 @@ export default function RemoteControlPage() {
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y p-3 space-y-2">
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y p-3 space-y-2.5">
               {searchResults.length > 0 ? (
-                searchResults.map((song) => (
-                  <div
-                    key={song.provider_song_id}
-                    className="flex items-center gap-2.5 p-2.5 rounded-2xl bg-dark-50 border border-white/5 w-full max-w-full overflow-hidden"
-                  >
-                    <img
-                      src={song.thumbnail_url}
-                      alt={song.title}
-                      className="w-11 h-11 rounded-xl object-cover bg-black flex-shrink-0"
-                    />
-                    <div className="min-w-0 flex-1 overflow-hidden">
-                      <p className="text-xs font-semibold text-white line-clamp-1 break-words">{song.title}</p>
-                      <p className="text-[11px] text-gray-400 truncate">
-                        {song.artist} • {formatDuration(song.duration)}
-                      </p>
+                searchResults.map((song) => {
+                  const badges = getSongBadges(song.title)
+                  return (
+                    <div
+                      key={song.provider_song_id}
+                      className="flex flex-col gap-2.5 p-2.5 rounded-2xl bg-dark-50 border border-white/10 hover:border-beer-500/35 w-full max-w-full overflow-hidden"
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewSong(song)}
+                          title="Ver vista previa del video"
+                          className="relative w-28 h-16 rounded-xl overflow-hidden bg-black border border-white/10 flex-shrink-0 group focus:outline-none focus:ring-2 focus:ring-beer-400"
+                        >
+                          <img
+                            src={song.thumbnail_url}
+                            alt={song.title}
+                            className="w-full h-full object-cover"
+                          />
+                          <span className="absolute inset-0 flex items-center justify-center bg-black/25 group-hover:bg-black/40 transition-colors">
+                            <span className="w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center">
+                              <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                            </span>
+                          </span>
+                          {song.duration > 0 && (
+                            <span className="absolute bottom-1 right-1 bg-black/85 px-1.5 py-0.5 rounded text-[10px] font-bold font-mono text-white leading-none">
+                              {formatDuration(song.duration)}
+                            </span>
+                          )}
+                        </button>
+
+                        <div className="min-w-0 flex-1 overflow-hidden">
+                          <p className="text-sm font-bold text-white line-clamp-2 break-words leading-snug">
+                            {song.title}
+                          </p>
+                          <p className="text-xs text-gray-400 truncate mt-0.5">
+                            {song.artist}
+                          </p>
+                          {badges.length > 0 && (
+                            <div className="flex items-center gap-1 flex-wrap mt-1">
+                              {badges.map((badge) => (
+                                <span
+                                  key={badge}
+                                  className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-beer-500/15 text-beer-400 border border-beer-500/25 leading-none"
+                                >
+                                  {badge}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 pt-1 border-t border-white/5">
+                        <button
+                          type="button"
+                          disabled={Boolean(busySongId)}
+                          onClick={() => handlePlayNow(song)}
+                          className="flex-1 py-2 px-3 rounded-xl bg-beer-gradient text-dark-200 text-xs font-bold flex items-center justify-center gap-1 disabled:opacity-50"
+                        >
+                          <Zap className="w-3.5 h-3.5 fill-current" />
+                          <span>Sonar Ya</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(busySongId)}
+                          onClick={() => handleAddToQueue(song)}
+                          className="flex-1 py-2 px-3 rounded-xl bg-white/10 text-white text-xs font-semibold flex items-center justify-center gap-1 disabled:opacity-50"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>A la Fila</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewSong(song)}
+                          className="py-2 px-3 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 text-xs font-semibold flex items-center justify-center gap-1 border border-white/10"
+                          title="Ver video antes de enviar"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Ver</span>
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5 flex-shrink-0">
-                      <button
-                        type="button"
-                        disabled={Boolean(busySongId)}
-                        onClick={() => handlePlayNow(song)}
-                        className="px-2.5 py-2 rounded-xl bg-beer-gradient text-dark-200 text-[11px] font-bold flex items-center gap-1 disabled:opacity-50"
-                      >
-                        <Zap className="w-3 h-3 fill-current" />
-                        <span>Ya</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={Boolean(busySongId)}
-                        onClick={() => handleAddToQueue(song)}
-                        className="px-2.5 py-2 rounded-xl bg-white/10 text-white text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50"
-                      >
-                        <Plus className="w-3 h-3" />
-                        <span>Fila</span>
-                      </button>
-                    </div>
-                  </div>
-                ))
+                  )
+                })
               ) : (
                 <p className="text-center py-10 text-xs text-gray-500">
                   {searchQuery
@@ -625,6 +674,85 @@ export default function RemoteControlPage() {
                     : 'Escribe una canción para enviarla al computador del sonido.'}
                 </p>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Vista Previa del Video (Control Remoto Móvil) */}
+      {previewSong && (
+        <div className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-dark-100 border border-beer-500/40 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl">
+            <div className="p-3.5 border-b border-white/10 flex items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-beer-400">
+                Vista Previa (solo en tu celular)
+              </span>
+              <button
+                type="button"
+                onClick={() => setPreviewSong(null)}
+                className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white"
+                aria-label="Cerrar vista previa"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="aspect-video w-full bg-black">
+              <iframe
+                src={`https://www.youtube.com/embed/${previewSong.provider_song_id}?autoplay=1&rel=0&modestbranding=1`}
+                title={previewSong.title}
+                className="w-full h-full"
+                allow="autoplay; encrypted-media; picture-in-picture"
+                allowFullScreen
+              />
+            </div>
+
+            <div className="p-4 space-y-3">
+              <div>
+                <h4 className="font-bold text-sm text-white leading-snug">
+                  {previewSong.title}
+                </h4>
+                <p className="text-xs text-gray-400 mt-1">
+                  {previewSong.artist}
+                  {previewSong.duration > 0 ? ` • ${formatDuration(previewSong.duration)}` : ''}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={Boolean(busySongId)}
+                  onClick={() => {
+                    const target = previewSong
+                    setPreviewSong(null)
+                    handlePlayNow(target)
+                  }}
+                  className="flex-1 py-2.5 px-3 rounded-xl bg-beer-gradient text-dark-200 text-xs font-bold flex items-center justify-center gap-1 disabled:opacity-50"
+                >
+                  <Zap className="w-3.5 h-3.5 fill-current" />
+                  <span>Sonar Ya</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(busySongId)}
+                  onClick={() => {
+                    const target = previewSong
+                    setPreviewSong(null)
+                    handleAddToQueue(target)
+                  }}
+                  className="flex-1 py-2.5 px-3 rounded-xl bg-white/10 text-white text-xs font-semibold flex items-center justify-center gap-1 disabled:opacity-50"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>A la Fila</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewSong(null)}
+                  className="py-2.5 px-3 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 text-xs font-semibold"
+                >
+                  Cerrar
+                </button>
+              </div>
             </div>
           </div>
         </div>
