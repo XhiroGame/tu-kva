@@ -6,7 +6,7 @@ import {
   Search, Plus, Zap, X, Loader2, LayoutDashboard, Trash2, GripVertical,
   WifiOff, Wifi, HardDrive, Upload, Music, Film,
   Copy, Check, ExternalLink, TrendingUp, AlertTriangle, AudioWaveform,
-  Maximize2, Sun
+  Maximize2, Minimize2, Sun
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
@@ -73,15 +73,49 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
   const [crossfadeEnabled, setCrossfadeEnabled] = useState(true)
   const [isCrossfading, setIsCrossfading] = useState(false)
   const [wakeLockActive, setWakeLockActive] = useState(false)
+  const [isStageFullscreen, setIsStageFullscreen] = useState(false)
 
   // Parámetros de mezcla DJ (precarga anticipada + crossfade suave para eliminar silencios entre videos)
   const CROSSFADE_PRELOAD_BEFORE_SEC = 18
   const CROSSFADE_TRIGGER_BEFORE_SEC = 6
   const CROSSFADE_DURATION_MS = 4500
 
+  const videoStageRef = useRef(null)
   const wakeLockRef = useRef(null)
   const isPlayingRef = useRef(false)
   const backgroundResumeTimerRef = useRef(null)
+
+  // Detecta si el navegador puso un solo <iframe> de YouTube en pantalla completa (en vez del contenedor unificado)
+  const isSingleIframeFullscreen = () => {
+    if (typeof document === 'undefined') return false
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement
+    return Boolean(fsEl && fsEl.tagName === 'IFRAME')
+  }
+
+  // Pantalla completa del contenedor unificado (cubre Deck A + Deck B + Video Offline MP4 sin congelarse al cambiar de canción)
+  const toggleStageFullscreen = async () => {
+    if (typeof document === 'undefined') return
+    try {
+      const fsEl = document.fullscreenElement || document.webkitFullscreenElement
+      if (fsEl) {
+        if (document.exitFullscreen) {
+          await document.exitFullscreen()
+        } else if (document.webkitExitFullscreen) {
+          document.webkitExitFullscreen()
+        }
+        return
+      }
+      const el = videoStageRef.current
+      if (!el) return
+      if (el.requestFullscreen) {
+        await el.requestFullscreen()
+      } else if (el.webkitRequestFullscreen) {
+        el.webkitRequestFullscreen()
+      }
+    } catch (err) {
+      console.warn('No se pudo alternar pantalla completa:', err)
+    }
+  }
 
   const offlineAudioRef = useRef(null)
   const offlineObjectUrlRef = useRef(null)
@@ -204,13 +238,31 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
     isPlayingRef.current = isPlaying
   }, [isPlaying])
 
-  // Cerrar modales automáticamente si el reproductor pasa a modo Mini-Player flotante
+  // Cerrar modales y salir de pantalla completa automáticamente si el reproductor pasa a modo Mini-Player flotante
   useEffect(() => {
     if (isMinimized) {
       setIsSearchOpen(false)
       setIsOfflineModalOpen(false)
+      const fsEl = document.fullscreenElement || document.webkitFullscreenElement
+      if (fsEl && fsEl === videoStageRef.current) {
+        document.exitFullscreen?.().catch?.(() => {})
+      }
     }
   }, [isMinimized])
+
+  // Sincronizar estado visual de pantalla completa unificada
+  useEffect(() => {
+    const handleFsChange = () => {
+      const fsEl = document.fullscreenElement || document.webkitFullscreenElement
+      setIsStageFullscreen(Boolean(fsEl && fsEl === videoStageRef.current))
+    }
+    document.addEventListener('fullscreenchange', handleFsChange)
+    document.addEventListener('webkitfullscreenchange', handleFsChange)
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFsChange)
+      document.removeEventListener('webkitfullscreenchange', handleFsChange)
+    }
+  }, [])
 
   // Screen Wake Lock API: evita que la tablet apague/bloquee la pantalla por inactividad mientras suena música
   const requestWakeLock = async () => {
@@ -852,7 +904,8 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
       !navigator.onLine ||
       isTransitioningRef.current ||
       isFetchingPreloadRef.current ||
-      standbyStateRef.current !== 'idle'
+      standbyStateRef.current !== 'idle' ||
+      isSingleIframeFullscreen()
     ) {
       return
     }
@@ -1031,6 +1084,7 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
       !nextTrack?.songs?.provider_song_id ||
       isTransitioningRef.current ||
       isOfflineModeRef.current ||
+      isSingleIframeFullscreen() ||
       (standbyStateRef.current !== 'ready' && standbyStateRef.current !== 'prebuffering')
     ) {
       return false
@@ -1150,15 +1204,15 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
   // 3. Avanzar automáticamente al terminar la canción (o al saltar) — optimizado para cero demoras
   const advanceToNextOrRandom = async (isManualSkip = false) => {
     // Si la canción saliente terminó mientras la entrante ya estaba arrancando el crossfade,
-    // verificar que el deck entrante realmente esté reproduciendo o buffereando antes de hacer el cambio
+    // verificar que NO estemos en fullscreen de un solo iframe y que el deck entrante esté reproduciendo/buffereando
     if (!isManualSkip && standbyStateRef.current === 'starting' && crossfadeContextRef.current) {
       const incomingPlayer = playersRef.current[crossfadeContextRef.current.incomingDeck]
       const incomingState = incomingPlayer?.getPlayerState?.()
-      if (incomingState === 1 || incomingState === 3) {
+      if (!isSingleIframeFullscreen() && (incomingState === 1 || incomingState === 3)) {
         commitCrossfadeVolumeRamp(crossfadeContextRef.current, true)
         return
       }
-      // Si el 2do iframe quedó bloqueado por política móvil, cancelar y cargar directo en el deck activo ya desbloqueado
+      // Si el 2do iframe quedó bloqueado o estamos en fullscreen individual, cancelar y cargar directo en el deck activo
       cancelCrossfadeAndResetStandby(false)
       isTransitioningRef.current = false
     }
@@ -1189,6 +1243,7 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
     )
     const preloaded = preloadedNextTrackRef.current
     const preloadedMatches =
+      !isSingleIframeFullscreen() &&
       preloaded &&
       standbyStateRef.current === 'ready' &&
       (validLocalQueue.length > 0
@@ -1982,6 +2037,7 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
         playerVars: {
           autoplay: deckKey === 'A' ? 1 : 0,
           controls: 1,
+          fs: 0, // Evita pantalla completa de un solo iframe (se usa el botón unificado que soporta Mezcla DJ A/B y MP4)
           rel: 0,
           modestbranding: 1,
           origin: window.location.origin,
@@ -2477,10 +2533,13 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
           }
         >
           <div
+            ref={videoStageRef}
             className={
-              isMinimized
+              isStageFullscreen
+                ? 'relative w-full h-full bg-black overflow-hidden group'
+                : isMinimized
                 ? 'relative aspect-video w-full overflow-hidden bg-black'
-                : 'relative aspect-video w-full rounded-3xl overflow-hidden bg-black border border-beer-500/30 shadow-2xl shadow-beer/10'
+                : 'relative aspect-video w-full rounded-3xl overflow-hidden bg-black border border-beer-500/30 shadow-2xl shadow-beer/10 group'
             }
           >
             {/* Doble Deck YouTube (A y B) para precarga silenciosa y transición DJ sin silencios */}
@@ -2498,6 +2557,32 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
             >
               <div id="yt-player-deck-b" className="w-full h-full"></div>
             </div>
+
+            {/* Botón de Pantalla Completa Unificada (soporta Deck A/B + Crossfade DJ + Videos MP4 sin congelarse) */}
+            {!isMinimized && currentTrack && (
+              <button
+                type="button"
+                onClick={toggleStageFullscreen}
+                className={`absolute top-3 left-3 z-30 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/70 hover:bg-black/90 backdrop-blur-md border border-white/15 text-white text-xs font-semibold shadow-lg transition-all ${
+                  isStageFullscreen
+                    ? 'opacity-25 hover:opacity-100 focus:opacity-100'
+                    : 'opacity-80 hover:opacity-100'
+                }`}
+                title={isStageFullscreen ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa (sin cortes entre videos)'}
+              >
+                {isStageFullscreen ? (
+                  <>
+                    <Minimize2 className="w-3.5 h-3.5 text-beer-400" />
+                    <span>Salir Pantalla Completa</span>
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="w-3.5 h-3.5 text-beer-400" />
+                    <span className="hidden sm:inline">Pantalla Completa</span>
+                  </>
+                )}
+              </button>
+            )}
 
             {/* Indicador discreto cuando está mezclando suavemente hacia la siguiente canción */}
             {isCrossfading && !isOfflineMode && (
@@ -2773,6 +2858,18 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
                 >
                   <AudioWaveform className="w-4 h-4" />
                   <span className="hidden sm:inline">Mezcla DJ</span>
+                </button>
+
+                <button
+                  onClick={toggleStageFullscreen}
+                  className={`w-12 h-12 rounded-2xl border flex items-center justify-center transition-all ${
+                    isStageFullscreen
+                      ? 'bg-beer-500/20 border-beer-500/40 text-beer-300'
+                      : 'bg-white/5 hover:bg-white/10 border-white/10 text-gray-300 hover:text-white'
+                  }`}
+                  title={isStageFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa (TV / Monitor del bar)'}
+                >
+                  {isStageFullscreen ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
                 </button>
               </div>
             </div>
