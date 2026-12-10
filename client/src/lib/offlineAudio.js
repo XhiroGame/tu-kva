@@ -1,12 +1,24 @@
 /**
  * Almacenamiento local en IndexedDB para el Modo Respaldo Offline (Sin Internet)
- * Guarda canciones MP3/M4A/WAV/OGG localmente en el navegador del computador del bar
- * por cada businessSlug, sin consumir espacio en el servidor ni en Supabase.
+ * Guarda canciones (MP3/M4A/WAV/OGG) y videos (MP4/WEBM/MOV) localmente en el navegador
+ * del computador del bar por cada businessSlug, sin consumir espacio en el servidor ni en Supabase.
  */
 
 const DB_NAME = 'cj_systems_offline_music'
 const DB_VERSION = 1
 const STORE_NAME = 'tracks'
+
+const VIDEO_EXT_REGEX = /\.(mp4|webm|mov|m4v)$/i
+const MEDIA_EXT_REGEX = /\.(mp3|m4a|wav|ogg|aac|flac|opus|mp4|webm|mov|m4v)$/i
+
+export function isOfflineVideoTrack(record) {
+  if (!record) return false
+  return (
+    record.mediaType === 'video' ||
+    String(record.mimeType || '').startsWith('video/') ||
+    VIDEO_EXT_REGEX.test(record.fileName || '')
+  )
+}
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -63,7 +75,7 @@ export async function getOfflineTracks(businessSlug) {
 
 export async function addOfflineTracks(businessSlug, fileList) {
   const files = Array.from(fileList || []).filter(
-    (f) => f.type.startsWith('audio/') || /\.(mp3|m4a|wav|ogg|aac|flac|opus)$/i.test(f.name)
+    (f) => f.type.startsWith('audio/') || f.type.startsWith('video/') || MEDIA_EXT_REGEX.test(f.name)
   )
   if (files.length === 0) return []
 
@@ -72,16 +84,18 @@ export async function addOfflineTracks(businessSlug, fileList) {
 
   for (const file of files) {
     const { title, artist } = parseTrackFilename(file.name)
-    const buffer = await file.arrayBuffer()
+    const isVideo = file.type.startsWith('video/') || VIDEO_EXT_REGEX.test(file.name)
+    const inferredMime = file.type || (isVideo ? 'video/mp4' : 'audio/mpeg')
     const record = {
       id: `${businessSlug}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       businessSlug,
       fileName: file.name,
       title,
       artist,
-      mimeType: file.type || 'audio/mpeg',
+      mediaType: isVideo ? 'video' : 'audio',
+      mimeType: inferredMime,
       size: file.size,
-      data: buffer,
+      data: file,
       addedAt: Date.now(),
     }
     await new Promise((resolve, reject) => {
@@ -124,6 +138,9 @@ export async function clearOfflineTracks(businessSlug) {
 
 export function createOfflineTrackUrl(record) {
   if (!record?.data) return null
-  const blob = new Blob([record.data], { type: record.mimeType || 'audio/mpeg' })
+  const blob =
+    record.data instanceof Blob
+      ? record.data
+      : new Blob([record.data], { type: record.mimeType || 'audio/mpeg' })
   return URL.createObjectURL(blob)
 }
