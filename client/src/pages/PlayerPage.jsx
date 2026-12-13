@@ -1752,12 +1752,13 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
       .replace(/\bhd\b/gi, '')
       .trim()
 
-    // Priorizar versiones de Letra / Audio / En vivo que casi nunca tienen bloqueo de embed
+    // Priorizar versiones Audio / Topic / En vivo (casi 0% de bloqueo vs ~40% en videos fan de Letra)
     const queries = [
-      `${cleanTitle} letra`,
-      `${cleanTitle} ${rawArtist} letra`,
+      `${cleanTitle} ${rawArtist} audio`,
       `${cleanTitle} audio`,
       `${cleanTitle} en vivo`,
+      `${cleanTitle} ${rawArtist} topic`,
+      `${cleanTitle} letra`,
     ]
 
     for (const q of queries) {
@@ -1775,10 +1776,16 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
           )
         })
 
-        // Preferir resultados con "letra" o "audio" en el título (tienen menos bloqueos VEVO/LatinAutor)
+        // Priorizar Topic / Audio / En Vivo y relegar fan "Letra" que suelen tener Error 150
         candidates.sort((a, b) => {
-          const score = (t) => (/letra|lyrics|audio/i.test(t || '') ? 1 : 0)
-          return score(b.title) - score(a.title)
+          const score = (s) => {
+            const text = `${s?.title || ''} ${s?.artist || ''}`.toLowerCase()
+            if (/\btopic\b/.test((s?.artist || '').toLowerCase()) || /\bcover audio\b/.test(text)) return 3
+            if (/\baudio\b|\ben vivo\b|\blive\b/.test(text)) return 2
+            if (/\bletra\b|\blyrics?\b/.test(text)) return -1
+            return 0
+          }
+          return score(b) - score(a)
         })
 
         if (candidates.length > 0) {
@@ -1861,8 +1868,8 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
 
       // Códigos 101/150: Propietario del video bloqueó reproducción externa (LatinAutor/UMPG/etc.)
       // Códigos 100/2: Video no encontrado o inválido
-      // Reintentar hasta 3 versiones alternativas antes de rendirse para garantizar que el pedido del cliente SÍ suene
-      if ((errorCode === 150 || errorCode === 101 || errorCode === 100 || errorCode === 2) && retryCountRef.current < 3) {
+      // Reintentar hasta 4 versiones alternativas antes de rendirse para garantizar que el pedido del cliente SÍ suene
+      if ((errorCode === 150 || errorCode === 101 || errorCode === 100 || errorCode === 2) && retryCountRef.current < 4) {
         retryCountRef.current += 1
         toast.error(
           'El video oficial tiene restricción de derechos externos. Buscando versión alternativa...',

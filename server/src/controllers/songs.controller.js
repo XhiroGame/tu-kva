@@ -194,6 +194,20 @@ export async function searchSongs(req, res) {
     } else {
       let dbMatches = []
 
+      // Helper de confiabilidad basado en historial real de bloqueos (Error 150):
+      // Topic / Cover Audio / Audio / En Vivo tienen tasa casi nula de bloqueo;
+      // videos fan de "Letra/Lyrics" (~40% de bloqueos) y canales VEVO/disqueras se relegan abajo.
+      const scoreReliability = (song) => {
+        const title = (song.title || '').toLowerCase()
+        const artist = (song.artist || '').toLowerCase()
+        const text = `${title} ${artist}`
+        if (/\btopic\b/.test(artist) || /\bcover audio\b|\bvisualizer\b/.test(title)) return 3
+        if (/\baudio\b|\ben vivo\b|\blive\b|\bac[uú]stic|\bkaraoke\b/.test(text)) return 2
+        if (/\bvevo\b|sony music|universal music|warner music|official\s*(music\s*)?video|video\s*oficial/.test(text)) return -1
+        if (/\bletra\b|\blyrics?\b|lyric\s*video/.test(title)) return -1
+        return 0
+      }
+
       // 3. Buscar en Supabase por si ya fue buscada antes (coincidencia rápida en BD)
       const safeQuery = sanitizePostgrest(query)
       if (safeQuery.length >= 3) {
@@ -205,32 +219,29 @@ export async function searchSongs(req, res) {
           .or(`title.ilike.%${safeQuery}%,artist.ilike.%${safeQuery}%`)
           .lt('duration', 600)
           .gt('duration', 30)
-          .limit(limit)
+          .limit(Math.max(limit, 30))
 
-        dbMatches = matchedRows || []
+        dbMatches = (matchedRows || []).sort((a, b) => scoreReliability(b) - scoreReliability(a))
       }
 
-      // Si ya tenemos suficientes coincidencias verificadas en Supabase, responder instantáneamente (< 150ms)
-      if (dbMatches.length >= 6) {
+      const reliableDbCount = dbMatches.filter((s) => scoreReliability(s) >= 0).length
+
+      // Si ya tenemos suficientes coincidencias confiables en Supabase, responder instantáneamente (< 150ms)
+      if (reliableDbCount >= 6) {
         results = dbMatches
       } else {
-        // 4. Complementar con YouTube PRIORIZANDO las canciones ya verificadas en Supabase (dbMatches primero)
-        // y relegando canales VEVO/disqueras (mayor tasa de Error 150) debajo de versiones comprobadas/letra/audio
+        // 4. Complementar con YouTube PRIORIZANDO versiones confiables (Topic / Audio / En Vivo)
         const ytResults = await searchYouTubeWithTimeout(query, { limit, offset })
-        const scoreReliability = (song) => {
-          const text = `${song.title || ''} ${song.artist || ''}`.toLowerCase()
-          if (/\bvevo\b|sony music|universal music|warner music/.test(text)) return -1
-          if (/\bletra\b|\blyrics\b|\baudio\b|\ben vivo\b|\btopic\b/.test(text)) return 1
-          return 0
-        }
         const sortedYt = [...ytResults].sort((a, b) => scoreReliability(b) - scoreReliability(a))
         const seen = new Set()
-        results = [...dbMatches, ...sortedYt].filter((s) => {
-          const id = String(s.provider_song_id || '')
-          if (!id || seen.has(id)) return false
-          seen.add(id)
-          return true
-        })
+        results = [...dbMatches, ...sortedYt]
+          .filter((s) => {
+            const id = String(s.provider_song_id || '')
+            if (!id || seen.has(id)) return false
+            seen.add(id)
+            return true
+          })
+          .sort((a, b) => scoreReliability(b) - scoreReliability(a))
       }
     }
 
