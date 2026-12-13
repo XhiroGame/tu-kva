@@ -202,7 +202,8 @@ export async function searchSongs(req, res) {
         const artist = (song.artist || '').toLowerCase()
         const text = `${title} ${artist}`
         if (/\btopic\b/.test(artist) || /\bcover audio\b|\bvisualizer\b/.test(title)) return 3
-        if (/\baudio\b|\ben vivo\b|\blive\b|\bac[uú]stic|\bkaraoke\b/.test(text)) return 2
+        if (/\baudio\b|\ben vivo\b|\blive\b|\bac[uú]stic/.test(text)) return 2
+        if (/\bkaraoke\b/.test(title) && !/\bkaraoke\b/.test(query.toLowerCase())) return -2
         if (/\bvevo\b|sony music|universal music|warner music|official\s*(music\s*)?video|video\s*oficial/.test(text)) return -1
         if (/\bletra\b|\blyrics?\b|lyric\s*video/.test(title)) return -1
         return 0
