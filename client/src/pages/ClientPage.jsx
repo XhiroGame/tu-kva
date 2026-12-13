@@ -243,10 +243,27 @@ export default function ClientPage() {
     loadSuggestedSongs()
   }, [])
 
-  const loadSuggestedSongs = async () => {
+  const SEARCH_CACHE_TTL_MS = 45 * 1000
+
+  const getCachedSearch = (key) => {
+    const entry = clientSearchCache.current.get(key)
+    if (!entry) return null
+    if (Date.now() - entry.ts > SEARCH_CACHE_TTL_MS) {
+      clientSearchCache.current.delete(key)
+      return null
+    }
+    return entry.data
+  }
+
+  const setCachedSearch = (key, data) => {
+    clientSearchCache.current.set(key, { data, ts: Date.now() })
+  }
+
+  const loadSuggestedSongs = async ({ forceRefresh = false } = {}) => {
     const defaultKey = '__default_catalog__'
-    if (clientSearchCache.current.has(defaultKey)) {
-      setSearchResults(clientSearchCache.current.get(defaultKey))
+    const cached = !forceRefresh ? getCachedSearch(defaultKey) : null
+    if (cached) {
+      setSearchResults(cached)
       setIsSearching(false)
       return
     }
@@ -257,7 +274,7 @@ export default function ClientPage() {
       const response = await searchSongs('', { limit: 25 })
       if (response?.data) {
         const filtered = response.data.filter((s) => s.duration > 30 && s.duration < 600)
-        clientSearchCache.current.set(defaultKey, filtered)
+        setCachedSearch(defaultKey, filtered)
         setSearchResults(filtered)
       }
     } catch (error) {
@@ -268,18 +285,19 @@ export default function ClientPage() {
   }
 
   // 4. Función de búsqueda centralizada
-  const performSearch = async (queryText) => {
+  const performSearch = async (queryText, { forceRefresh = false } = {}) => {
     const q = (queryText || '').trim()
     if (!q) {
-      loadSuggestedSongs()
+      loadSuggestedSongs({ forceRefresh })
       return
     }
 
     const cacheKey = q.toLowerCase()
 
-    // Respuesta inmediata desde caché local en memoria
-    if (clientSearchCache.current.has(cacheKey)) {
-      setSearchResults(clientSearchCache.current.get(cacheKey))
+    // Respuesta inmediata desde caché local en memoria (si no expiró)
+    const cached = !forceRefresh ? getCachedSearch(cacheKey) : null
+    if (cached) {
+      setSearchResults(cached)
       setIsSearching(false)
       return
     }
@@ -299,7 +317,7 @@ export default function ClientPage() {
       })
       if (response?.data) {
         const filtered = response.data.filter((s) => s.duration > 30 && s.duration < 600)
-        clientSearchCache.current.set(cacheKey, filtered)
+        setCachedSearch(cacheKey, filtered)
         setSearchResults(filtered)
       } else {
         setSearchResults([])
@@ -332,8 +350,9 @@ export default function ClientPage() {
     }
 
     const cacheKey = q.toLowerCase()
-    if (clientSearchCache.current.has(cacheKey)) {
-      setSearchResults(clientSearchCache.current.get(cacheKey))
+    const cached = getCachedSearch(cacheKey)
+    if (cached) {
+      setSearchResults(cached)
       setIsSearching(false)
       return
     }
@@ -407,15 +426,15 @@ export default function ClientPage() {
       }
     } catch (error) {
       toast.error(error.message || 'No se pudo agregar la canción')
-      // Si el video fue bloqueado recientemente por derechos de autor, quitarlo de pantalla y caché local al instante
+      // Si el video fue bloqueado por derechos de autor, limpiar toda la caché local y recargar resultados limpios del servidor
       if (error?.data?.code === 'SONG_BLOCKED') {
         const blockedId = String(song.provider_song_id)
+        clientSearchCache.current.clear()
         setSearchResults((prev) => prev.filter((s) => String(s.provider_song_id) !== blockedId))
-        for (const [k, list] of clientSearchCache.current.entries()) {
-          clientSearchCache.current.set(
-            k,
-            (list || []).filter((s) => String(s.provider_song_id) !== blockedId)
-          )
+        if (searchQuery.trim()) {
+          performSearch(searchQuery.trim(), { forceRefresh: true })
+        } else {
+          loadSuggestedSongs({ forceRefresh: true })
         }
       }
       setRecentRequests(getRecentRequests(windowMinutesLimit, businessSlug))

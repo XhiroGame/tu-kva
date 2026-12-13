@@ -1534,6 +1534,10 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
       setSearchQuery('')
     } catch (error) {
       toast.error(error.message || 'Error al poner la canción')
+      if (error?.data?.code === 'SONG_BLOCKED') {
+        const blockedId = String(song.provider_song_id)
+        setSearchResults((prev) => prev.filter((s) => String(s.provider_song_id) !== blockedId))
+      }
     } finally {
       setBusySongActionId(null)
       setTimeout(() => {
@@ -1557,6 +1561,10 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
       setSearchQuery('')
     } catch (error) {
       toast.error(error.message || 'Error al agregar a la cola')
+      if (error?.data?.code === 'SONG_BLOCKED') {
+        const blockedId = String(song.provider_song_id)
+        setSearchResults((prev) => prev.filter((s) => String(s.provider_song_id) !== blockedId))
+      }
     } finally {
       setBusySongActionId(null)
     }

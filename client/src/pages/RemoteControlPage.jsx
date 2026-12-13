@@ -222,6 +222,10 @@ export default function RemoteControlPage() {
       fetchState(false)
     } catch (err) {
       toast.error(err.message || 'No se pudo enviar la canción')
+      if (err?.data?.code === 'SONG_BLOCKED') {
+        const blockedId = String(song.provider_song_id)
+        setSearchResults((prev) => prev.filter((s) => String(s.provider_song_id) !== blockedId))
+      }
     } finally {
       setBusySongId(null)
     }
@@ -239,6 +243,10 @@ export default function RemoteControlPage() {
       fetchState(false)
     } catch (err) {
       toast.error(err.message || 'No se pudo agregar a la fila')
+      if (err?.data?.code === 'SONG_BLOCKED') {
+        const blockedId = String(song.provider_song_id)
+        setSearchResults((prev) => prev.filter((s) => String(s.provider_song_id) !== blockedId))
+      }
     } finally {
       setBusySongId(null)
     }
