@@ -497,24 +497,52 @@ export async function getSearchSuggestions(req, res) {
 
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 1800)
+    let items = []
     try {
       const url = `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=es&gl=CO&q=${encodeURIComponent(q)}`
       const r = await fetch(url, { signal: controller.signal })
-      if (!r.ok) return res.json({ success: true, data: [] })
-      const payload = await r.json()
-      const items = Array.isArray(payload?.[1])
-        ? payload[1].filter((s) => typeof s === 'string').slice(0, 8)
-        : []
+      if (r.ok) {
+        const payload = await r.json()
+        items = Array.isArray(payload?.[1])
+          ? payload[1].filter((s) => typeof s === 'string').slice(0, 8)
+          : []
+      }
+    } finally {
+      clearTimeout(timer)
+    }
 
+    // Si Google Suggest devuelve vacío (p. ej. símbolos como "+57"), buscar en títulos reales de Supabase (sin teléfonos)
+    if (items.length === 0) {
+      const safeQ = q.replace(/[%_\\]/g, '').trim()
+      if (safeQ.length >= 2) {
+        const { data: dbTitles } = await supabaseAdmin
+          .from('songs')
+          .select('title')
+          .ilike('title', `%${safeQ}%`)
+          .neq('stream_url', 'BLOCKED_EMBED')
+          .limit(15)
+        const cleanDb = (dbTitles || [])
+          .map((row) => row.title)
+          .filter((t) => t && !/\+\d{2,3}[\s-]?\d{5,}/.test(t))
+        const seen = new Set()
+        for (const t of cleanDb) {
+          if (!seen.has(t.toLowerCase())) {
+            seen.add(t.toLowerCase())
+            items.push(t)
+          }
+          if (items.length >= 8) break
+        }
+      }
+    }
+
+    if (items.length > 0) {
       if (suggestionsCache.size >= 500) {
         const oldestKey = suggestionsCache.keys().next().value
         suggestionsCache.delete(oldestKey)
       }
       suggestionsCache.set(key, { items, ts: Date.now() })
-      return res.json({ success: true, data: items })
-    } finally {
-      clearTimeout(timer)
     }
+    return res.json({ success: true, data: items })
   } catch {
     return res.json({ success: true, data: [] })
   }
