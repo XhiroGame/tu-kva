@@ -170,9 +170,9 @@ export default function SearchBar({
           ) : null}
         </div>
 
-        {/* Dropdown de sugerencias estilo YouTube */}
+        {/* Dropdown de sugerencias estilo YouTube (fondo 100% opaco) */}
         {showDropdown && (
-          <div className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-dark-200/98 backdrop-blur-xl border border-white/15 rounded-2xl shadow-2xl overflow-hidden divide-y divide-white/5">
+          <div className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-[#141418] border border-white/15 rounded-2xl shadow-[0_16px_40px_rgba(0,0,0,0.9)] overflow-hidden divide-y divide-white/10">
             {suggestions.map((item, idx) => (
               <div
                 key={item}
