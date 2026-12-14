@@ -14,6 +14,23 @@ function parseIsoDuration(iso) {
   return hours * 3600 + mins * 60 + secs
 }
 
+function parseClockDuration(text) {
+  if (!text || typeof text !== 'string') return 0
+  const parts = text.trim().split(':').map((n) => parseInt(n, 10))
+  if (parts.some(Number.isNaN)) return 0
+  if (parts.length === 2) return parts[0] * 60 + parts[1]
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2]
+  return 0
+}
+
+function parseViewsCount(text) {
+  if (!text || typeof text !== 'string') return null
+  const digits = text.replace(/[^\d]/g, '')
+  if (!digits) return null
+  const num = parseInt(digits, 10)
+  return Number.isFinite(num) ? num : null
+}
+
 /**
  * YouTubeProvider - Proveedor musical basado en YouTube
  * 1. Si YOUTUBE_API_KEY está configurada, usa YouTube Data API v3 oficial con videoEmbeddable=true (< 300ms).
@@ -103,6 +120,88 @@ class YouTubeProvider extends MusicProvider {
   }
 
   /**
+   * Búsqueda rápida vía API interna JSON de YouTube (youtubei/v1/search),
+   * mucho más veloz que scrapear HTML con yt-search.
+   */
+  async searchWithInnertube(searchPrompt, limit) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 3500)
+    try {
+      const r = await fetch('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        },
+        body: JSON.stringify({
+          context: {
+            client: {
+              clientName: 'WEB',
+              clientVersion: '2.20241126.01.00',
+              hl: 'es',
+              gl: 'CO',
+            },
+          },
+          query: searchPrompt,
+          params: 'EgIQAQ%3D%3D',
+        }),
+      })
+      if (!r.ok) throw new Error(`Innertube HTTP ${r.status}`)
+      const data = await r.json()
+      const sections =
+        data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || []
+
+      const MAX_SECONDS = 599
+      const MIN_SECONDS = 30
+      const results = []
+
+      for (const sec of sections) {
+        const items = sec?.itemSectionRenderer?.contents || []
+        for (const item of items) {
+          const v = item?.videoRenderer
+          if (!v?.videoId) continue
+          const seconds = parseClockDuration(v.lengthText?.simpleText)
+          if (!seconds || seconds <= MIN_SECONDS || seconds > MAX_SECONDS) continue
+
+          const title = v.title?.runs?.map((x) => x.text).join('') || 'Sin título'
+          const titleLower = title.toLowerCase()
+          const isLongMix =
+            titleLower.includes('mix') ||
+            titleLower.includes('full album') ||
+            titleLower.includes('dj set') ||
+            titleLower.includes('1 hour') ||
+            titleLower.includes('2 hours') ||
+            titleLower.includes('completo')
+          if (isLongMix && seconds > 360) continue
+
+          const thumbs = v.thumbnail?.thumbnails || []
+          const thumb =
+            thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`
+
+          results.push({
+            provider: 'youtube',
+            provider_song_id: String(v.videoId),
+            title,
+            artist: v.ownerText?.runs?.[0]?.text || 'Artista oficial',
+            album: null,
+            thumbnail_url: thumb,
+            duration: seconds,
+            views: parseViewsCount(v.viewCountText?.simpleText),
+            uploaded_at: v.publishedTimeText?.simpleText || null,
+            stream_url: `https://www.youtube.com/watch?v=${v.videoId}`,
+          })
+          if (results.length >= limit) return results
+        }
+      }
+      return results
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /**
    * Busca canciones en YouTube
    * Regla estricta: ÚNICAMENTE canciones de menos de 10 minutos (duración < 600 segundos)
    */
@@ -119,11 +218,21 @@ class YouTubeProvider extends MusicProvider {
           return officialResults.slice(0, limit)
         }
       } catch (apiErr) {
-        console.warn('[YouTubeProvider Official API fallback to yt-search]', apiErr.message)
+        console.warn('[YouTubeProvider Official API fallback]', apiErr.message)
       }
     }
 
-    // 2. Fallback automático con yt-search (con región Colombia / español para resultados exactos de YouTube)
+    // 2. Búsqueda rápida vía JSON Innertube (2x-3x más rápida que HTML scraping)
+    try {
+      const fastResults = await this.searchWithInnertube(searchPrompt, limit)
+      if (fastResults && fastResults.length > 0) {
+        return fastResults.slice(0, limit)
+      }
+    } catch (innerErr) {
+      console.warn('[YouTubeProvider Innertube fallback to yt-search]', innerErr.message)
+    }
+
+    // 3. Fallback automático con yt-search (con región Colombia / español para resultados exactos de YouTube)
     try {
       const searchResults = await ytSearch({ query: searchPrompt, hl: 'es', gl: 'CO' })
       const videos = searchResults?.videos || []

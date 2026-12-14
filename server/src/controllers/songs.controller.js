@@ -122,8 +122,6 @@ function setToMemoryCache(key, data) {
  */
 export async function searchSongs(req, res) {
   try {
-    await ensureBlockedListLoaded()
-
     const query = (req.query.q || '').trim()
     const limit = Math.min(parseInt(req.query.limit, 10) || 30, 45)
     const offset = parseInt(req.query.offset, 10) || 0
@@ -131,20 +129,27 @@ export async function searchSongs(req, res) {
     // Si la búsqueda está vacía, retornar catálogo inicial sugerido
     const normalizedKey = query.toLowerCase() || '__default_populares__'
 
-    // 1. Revisar caché en memoria (Respuesta instantánea en < 5ms)
+    // 1. Revisar caché en memoria primero (Respuesta instantánea en < 5ms sin esperar BD)
     const memoryCached = getFromMemoryCache(normalizedKey)
     if (memoryCached && memoryCached.length > 0) {
+      if (blockedLoadedAt === 0) await ensureBlockedListLoaded()
+      else ensureBlockedListLoaded()
       // Filtrar estrictamente menos de 10 minutos (600s) y excluir lista negra
       const validCached = memoryCached.filter(
         (s) => !isSongBlocked(s) && s.duration && s.duration < 600 && s.duration > 30
       )
-      return res.json({
-        success: true,
-        source: 'memory_cache',
-        count: validCached.length,
-        data: validCached.slice(0, limit),
-      })
+      if (validCached.length > 0) {
+        return res.json({
+          success: true,
+          query,
+          cached: true,
+          count: validCached.length,
+          data: validCached.slice(0, limit),
+        })
+      }
     }
+
+    await ensureBlockedListLoaded()
 
     let results = []
 

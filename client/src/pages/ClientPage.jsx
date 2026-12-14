@@ -370,7 +370,7 @@ export default function ClientPage() {
 
     const timer = setTimeout(() => {
       performSearch(q)
-    }, 320)
+    }, 200)
 
     return () => clearTimeout(timer)
   }, [searchQuery])

@@ -361,7 +361,7 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
                 }
               } catch {}
             }
-          }, 350)
+          }, 220)
         }
         return
       }
@@ -1486,7 +1486,7 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
       } finally {
         setIsSearching(false)
       }
-    }, 350)
+    }, 220)
 
     return () => clearTimeout(timeout)
   }, [searchQuery])

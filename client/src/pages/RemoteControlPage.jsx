@@ -202,7 +202,7 @@ export default function RemoteControlPage() {
       } finally {
         setIsSearching(false)
       }
-    }, 350)
+    }, 220)
 
     return () => clearTimeout(timer)
   }, [searchQuery])
