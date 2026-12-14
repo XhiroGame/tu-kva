@@ -13,7 +13,7 @@ import toast from 'react-hot-toast'
 import Logo from '@/components/ui/Logo'
 import SearchBar from '@/components/ui/SearchBar'
 import { formatDuration, getSongBadges } from '@/components/queue/SongCard'
-import { getQueue, updateQueueItem, removeFromQueue, reorderQueue, sendPlayerHeartbeat, getSmartFallback, searchSongs, addToQueue, reportBlockedSong } from '@/lib/api'
+import { getQueue, updateQueueItem, removeFromQueue, reorderQueue, sendPlayerHeartbeat, getSmartFallback, searchSongs, addToQueue, reportBlockedSong, verifyQueueItem } from '@/lib/api'
 import { supabase } from '@/lib/supabase'
 import { applyBusinessTheme } from '@/lib/theme'
 import {
@@ -168,6 +168,30 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
   const nearEndTicksRef = useRef(0)
   const unstartedSinceRef = useRef(null)
   const manualPausedRef = useRef(false)
+  const verifiedQueueIdsRef = useRef(new Set())
+
+  // Pre-verificar silenciosamente el siguiente turno en cola mientras suena la canción actual
+  useEffect(() => {
+    if (isOfflineMode) return
+    const nextPending = queue[0]
+    if (!nextPending?.id || verifiedQueueIdsRef.current.has(nextPending.id)) return
+    verifiedQueueIdsRef.current.add(nextPending.id)
+    if (verifiedQueueIdsRef.current.size > 80) {
+      const oldest = verifiedQueueIdsRef.current.values().next().value
+      verifiedQueueIdsRef.current.delete(oldest)
+    }
+
+    verifyQueueItem(nextPending.id)
+      .then((res) => {
+        if (res?.swapped || res?.skipped) {
+          if (res?.swapped) {
+            toast('Siguiente turno optimizado para evitar bloqueo de YouTube', { icon: '🛡️' })
+          }
+          remoteControlActionsRef.current.fetchQueue?.()
+        }
+      })
+      .catch(() => {})
+  }, [queue, currentTrack?.id, isOfflineMode])
 
   const getStandbyDeckKey = (deck = activeDeckRef.current) => (deck === 'A' ? 'B' : 'A')
   const getActivePlayer = () => playersRef.current[activeDeckRef.current] || playerRef.current

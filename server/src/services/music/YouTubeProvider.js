@@ -297,6 +297,90 @@ class YouTubeProvider extends MusicProvider {
       stream_url: `https://www.youtube.com/watch?v=${video.videoId || video.id}`,
     }
   }
+
+  /**
+   * Verifica en ~250ms si un video de YouTube permite reproducción embebida (sin Error 101/150).
+   * En caso de timeout o error de red, responde ok: true (fail-open) para no bloquear canciones válidas.
+   */
+  async isVideoEmbeddable(videoId) {
+    const id = String(videoId || '').trim()
+    if (!/^[a-zA-Z0-9_-]{11}$/.test(id)) return { ok: true, status: 'INVALID_ID' }
+
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 2500)
+    try {
+      const r = await fetch(`https://www.youtube.com/embed/${id}`, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Referer: 'https://cj-systems.vercel.app/',
+        },
+      })
+      if (!r.ok) return { ok: true, status: `HTTP_${r.status}` }
+      const html = await r.text()
+      const idx = html.indexOf('previewPlayabilityStatus')
+      if (idx >= 0) {
+        const chunk = html.slice(idx, idx + 450).replace(/\\"/g, '"')
+        const sm = chunk.match(/"status":"([^"]+)"/)
+        const status = sm ? sm[1] : 'UNKNOWN'
+        if (status === 'OK') return { ok: true, status: 'OK' }
+        if (status === 'UNPLAYABLE' || status === 'ERROR' || status === 'LOGIN_REQUIRED') {
+          return { ok: false, status }
+        }
+      }
+      return { ok: true, status: 'UNKNOWN' }
+    } catch {
+      return { ok: true, status: 'TIMEOUT' }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /**
+   * Busca una versión alternativa reproducible (Topic/Audio/En Vivo/Oficial) cuando un video está bloqueado.
+   */
+  async findPlayableAlternative(song, blockedIdsSet = new Set()) {
+    const rawTitle = String(song?.title || '')
+      .replace(/\((video|audio|letra|lyrics?|official|hd|4k|en\s*vivo|live)[^)]*\)/gi, '')
+      .replace(/\[[^\]]*\]/g, '')
+      .replace(/\|.*$/, '')
+      .trim()
+    const artist = String(song?.artist || '').replace(/-\s*topic$/i, '').trim()
+    const query = `${rawTitle} ${artist && artist !== 'Artista oficial' && artist !== 'Bloqueado' ? artist : ''}`.trim()
+    if (!query) return null
+
+    const originalId = String(song?.provider_song_id || '')
+    const candidates = await this.search(query, { limit: 12 }).catch(() => [])
+    const filtered = candidates.filter((c) => {
+      const cid = String(c.provider_song_id || '')
+      return cid && cid !== originalId && !blockedIdsSet.has(cid)
+    })
+    if (filtered.length === 0) return null
+
+    const rankCandidate = (c, idx) => {
+      const t = (c.title || '').toLowerCase()
+      const a = (c.artist || '').toLowerCase()
+      const text = `${t} ${a}`
+      if (/\btopic\b/.test(a) || /\bcover audio\b|\bvisualizer\b/.test(t)) return idx - 3
+      if (/\baudio\b|\ben vivo\b|\blive\b/.test(text)) return idx - 1.5
+      if (/\bkaraoke\b/.test(t)) return idx + 10
+      if (/\bletra\b|\blyrics?\b/.test(t)) return idx + 4
+      return idx
+    }
+
+    const sorted = filtered
+      .map((c, idx) => ({ c, score: rankCandidate(c, idx) }))
+      .sort((a, b) => a.score - b.score)
+      .map((x) => x.c)
+      .slice(0, 5)
+
+    const checks = await Promise.all(
+      sorted.map(async (c) => ({ song: c, check: await this.isVideoEmbeddable(c.provider_song_id) }))
+    )
+    const winner = checks.find((x) => x.check.ok && x.check.status === 'OK')
+    return winner ? winner.song : null
+  }
 }
 
 export default YouTubeProvider

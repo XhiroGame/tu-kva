@@ -1,6 +1,9 @@
 import supabaseAdmin from '../config/supabase.js'
 import { getBusinessBranding } from '../utils/branding.js'
 import { canAccessBusiness } from '../utils/access.js'
+import YouTubeProvider from '../services/music/YouTubeProvider.js'
+
+const ytProvider = new YouTubeProvider()
 
 // Memoria para rastrear solicitudes por dispositivo e IP (ventana de 10 minutos)
 const deviceRequestsMap = new Map()
@@ -278,65 +281,100 @@ export async function addToQueue(req, res) {
       }
     }
 
-    // 6. Verificar lista negra global (BLOCKED_EMBED) y registrar la canción SIN sobrescribir nunca un bloqueo
+    // 6. Verificar lista negra global (BLOCKED_EMBED), pre-chequear embed de YouTube y auto-reemplazar si está bloqueada
     const providerName = song.provider || 'youtube'
     const providerSongId = String(song.provider_song_id)
 
-    const { data: existingSong } = await supabaseAdmin
-      .from('songs')
-      .select('id, stream_url')
-      .eq('provider', providerName)
-      .eq('provider_song_id', providerSongId)
-      .maybeSingle()
+    const upsertSongRecord = async (songObj) => {
+      const pid = String(songObj.provider_song_id)
+      const prov = songObj.provider || 'youtube'
+      const { data: existing } = await supabaseAdmin
+        .from('songs')
+        .select('id, stream_url')
+        .eq('provider', prov)
+        .eq('provider_song_id', pid)
+        .maybeSingle()
 
-    if (existingSong?.stream_url === 'BLOCKED_EMBED') {
-      return res.status(400).json({
-        success: false,
-        code: 'SONG_BLOCKED',
-        message: 'Este video está restringido por derechos de autor en YouTube. Prueba buscando otra versión (letra o audio).',
-      })
-    }
+      if (existing) return existing
 
-    let savedSong = existingSong
-    if (!savedSong) {
-      const { data: insertedSong, error: songError } = await supabaseAdmin
+      const { data: inserted, error: insertErr } = await supabaseAdmin
         .from('songs')
         .upsert(
           {
-            provider: providerName,
-            provider_song_id: providerSongId,
-            title: song.title,
-            artist: song.artist,
-            album: song.album || null,
-            thumbnail_url: song.thumbnail_url,
-            duration: song.duration || 0,
-            stream_url: song.stream_url,
+            provider: prov,
+            provider_song_id: pid,
+            title: songObj.title,
+            artist: songObj.artist,
+            album: songObj.album || null,
+            thumbnail_url: songObj.thumbnail_url,
+            duration: songObj.duration || 0,
+            stream_url: songObj.stream_url,
           },
           { onConflict: 'provider,provider_song_id', ignoreDuplicates: true }
         )
         .select('id, stream_url')
         .maybeSingle()
 
-      if (songError) throw songError
+      if (insertErr) throw insertErr
+      if (inserted) return inserted
 
-      if (insertedSong) {
-        savedSong = insertedSong
-      } else {
-        const { data: fetchedAfterConflict, error: refetchErr } = await supabaseAdmin
-          .from('songs')
-          .select('id, stream_url')
-          .eq('provider', providerName)
-          .eq('provider_song_id', providerSongId)
-          .single()
-        if (refetchErr) throw refetchErr
-        if (fetchedAfterConflict?.stream_url === 'BLOCKED_EMBED') {
+      const { data: refetched, error: refetchErr } = await supabaseAdmin
+        .from('songs')
+        .select('id, stream_url')
+        .eq('provider', prov)
+        .eq('provider_song_id', pid)
+        .single()
+      if (refetchErr) throw refetchErr
+      return refetched
+    }
+
+    const existingSong = await supabaseAdmin
+      .from('songs')
+      .select('id, stream_url')
+      .eq('provider', providerName)
+      .eq('provider_song_id', providerSongId)
+      .maybeSingle()
+      .then((r) => r.data)
+
+    let effectiveSong = song
+    let swappedFromBlocked = false
+    let savedSong = existingSong
+
+    let isBlocked = existingSong?.stream_url === 'BLOCKED_EMBED'
+    if (!isBlocked && providerName === 'youtube' && /^[a-zA-Z0-9_-]{11}$/.test(providerSongId)) {
+      const embedCheck = await ytProvider.isVideoEmbeddable(providerSongId)
+      if (!embedCheck.ok) {
+        isBlocked = true
+        await markSongAsBlockedInDb(providerSongId, existingSong?.id)
+      }
+    }
+
+    if (isBlocked) {
+      const alt = await ytProvider.findPlayableAlternative(song)
+      if (!alt) {
+        return res.status(400).json({
+          success: false,
+          code: 'SONG_BLOCKED',
+          message: 'Este video está restringido por derechos de autor en YouTube. Prueba buscando otra versión (audio o en vivo).',
+        })
+      }
+      effectiveSong = alt
+      swappedFromBlocked = true
+      savedSong = await upsertSongRecord(alt)
+    } else if (!savedSong) {
+      savedSong = await upsertSongRecord(effectiveSong)
+      if (savedSong?.stream_url === 'BLOCKED_EMBED') {
+        const alt = await ytProvider.findPlayableAlternative(song)
+        if (!alt) {
           return res.status(400).json({
             success: false,
             code: 'SONG_BLOCKED',
-            message: 'Este video está restringido por derechos de autor en YouTube. Prueba buscando otra versión (letra o audio).',
+            message: 'Este video está restringido por derechos de autor en YouTube. Prueba buscando otra versión (audio o en vivo).',
           })
         }
-        savedSong = fetchedAfterConflict
+        effectiveSong = alt
+        swappedFromBlocked = true
+        savedSong = await upsertSongRecord(alt)
       }
     }
 
@@ -381,7 +419,10 @@ export async function addToQueue(req, res) {
 
     return res.json({
       success: true,
-      message: 'Canción agregada a la playlist con éxito',
+      swappedFromBlocked,
+      message: swappedFromBlocked
+        ? 'Video bloqueado reemplazado automáticamente por una versión reproducible'
+        : 'Canción agregada a la playlist con éxito',
       data: queueItem,
     })
   } catch (error) {
@@ -640,5 +681,122 @@ export async function removeFromQueue(req, res) {
   } catch (error) {
     console.error('[Remove Queue Error]', error)
     return res.status(500).json({ success: false, message: error.message })
+  }
+}
+
+async function markSongAsBlockedInDb(providerSongId, existingId = null) {
+  try {
+    if (existingId) {
+      await supabaseAdmin
+        .from('songs')
+        .update({ stream_url: 'BLOCKED_EMBED', duration: 0 })
+        .eq('id', existingId)
+    } else {
+      await supabaseAdmin
+        .from('songs')
+        .update({ stream_url: 'BLOCKED_EMBED', duration: 0 })
+        .eq('provider', 'youtube')
+        .eq('provider_song_id', String(providerSongId))
+    }
+  } catch (err) {
+    console.warn('[markSongAsBlockedInDb Error]', err.message)
+  }
+}
+
+/**
+ * POST /api/queue/:itemId/verify
+ * Pre-analiza una canción pendiente en cola mientras suena la actual;
+ * si está bloqueada por derechos de autor, busca una alternativa reproducible y la reemplaza en su mismo turno.
+ */
+export async function verifyQueueItem(req, res) {
+  try {
+    const { itemId } = req.params
+    const { data: item } = await supabaseAdmin
+      .from('playlist_queue')
+      .select('id, business_id, status, songs (*)')
+      .eq('id', itemId)
+      .maybeSingle()
+
+    if (!item || item.status !== 'pending' || !item.songs) {
+      return res.json({ success: true, ok: true, swapped: false })
+    }
+    if (!(await canAccessBusiness(req.user, item.business_id))) {
+      return res.status(403).json({ success: false, message: 'Sin permiso para verificar este negocio' })
+    }
+
+    const song = item.songs
+    if (song.provider !== 'youtube' || !/^[a-zA-Z0-9_-]{11}$/.test(String(song.provider_song_id || ''))) {
+      return res.json({ success: true, ok: true, swapped: false })
+    }
+
+    let isBlocked = song.stream_url === 'BLOCKED_EMBED'
+    if (!isBlocked) {
+      const check = await ytProvider.isVideoEmbeddable(song.provider_song_id)
+      if (!check.ok) {
+        isBlocked = true
+        await markSongAsBlockedInDb(song.provider_song_id, song.id)
+      }
+    }
+
+    if (!isBlocked) {
+      return res.json({ success: true, ok: true, swapped: false })
+    }
+
+    const alt = await ytProvider.findPlayableAlternative(song)
+    if (!alt) {
+      await supabaseAdmin.from('playlist_queue').update({ status: 'skipped' }).eq('id', item.id)
+      return res.json({ success: true, ok: false, swapped: false, skipped: true })
+    }
+
+    const { data: existingAlt } = await supabaseAdmin
+      .from('songs')
+      .select('*')
+      .eq('provider', alt.provider || 'youtube')
+      .eq('provider_song_id', String(alt.provider_song_id))
+      .maybeSingle()
+
+    let altRow = existingAlt
+    if (!altRow) {
+      const { data: insertedAlt } = await supabaseAdmin
+        .from('songs')
+        .upsert(
+          {
+            provider: alt.provider || 'youtube',
+            provider_song_id: String(alt.provider_song_id),
+            title: alt.title,
+            artist: alt.artist,
+            album: alt.album || null,
+            thumbnail_url: alt.thumbnail_url,
+            duration: alt.duration || 0,
+            stream_url: alt.stream_url,
+          },
+          { onConflict: 'provider,provider_song_id', ignoreDuplicates: true }
+        )
+        .select('*')
+        .maybeSingle()
+      altRow = insertedAlt
+    }
+
+    if (!altRow) {
+      const { data: refetched } = await supabaseAdmin
+        .from('songs')
+        .select('*')
+        .eq('provider', alt.provider || 'youtube')
+        .eq('provider_song_id', String(alt.provider_song_id))
+        .single()
+      altRow = refetched
+    }
+
+    await supabaseAdmin
+      .from('playlist_queue')
+      .update({ song_id: altRow.id })
+      .eq('id', item.id)
+      .eq('status', 'pending')
+
+    console.log(`[PreVerify Swap] ${song.title} (${song.provider_song_id}) -> ${altRow.title} (${altRow.provider_song_id})`)
+    return res.json({ success: true, ok: true, swapped: true, newSong: altRow })
+  } catch (error) {
+    console.error('[Verify Queue Item Error]', error)
+    return res.json({ success: true, ok: true, swapped: false })
   }
 }

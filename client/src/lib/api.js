@@ -164,6 +164,12 @@ export const getQueue = (businessSlug, options = {}) => {
 }
 
 /**
+ * Pre-analiza una canción pendiente en cola para reemplazarla antes de que suene si está bloqueada.
+ */
+export const verifyQueueItem = (itemId) =>
+  apiFetch(`/queue/${itemId}/verify`, { method: 'POST' })
+
+/**
  * Reporta al backend que el reproductor central está activo/sonando
  * e incluye la canción actual (incluyendo canciones aleatorias/ambientales) para mostrarla en las mesas
  */
