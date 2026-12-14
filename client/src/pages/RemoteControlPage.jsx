@@ -29,6 +29,7 @@ import toast from 'react-hot-toast'
 
 import Logo from '@/components/ui/Logo'
 import InstallPwaButton from '@/components/ui/InstallPwaButton'
+import SearchBar from '@/components/ui/SearchBar'
 import { formatDuration, getSongBadges } from '@/components/queue/SongCard'
 import {
   getQueue,
@@ -569,21 +570,14 @@ export default function RemoteControlPage() {
               </button>
             </div>
 
-            <div className="p-3 border-b border-white/10 bg-dark-50 flex-shrink-0">
-              <div className="relative w-full">
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-beer-400" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Buscar canción o artista..."
-                  className="input-field pl-10 pr-10 py-3 text-base w-full min-w-0 bg-dark-100 border-2 border-beer-500/50 focus:border-beer-400 shadow-lg shadow-beer/10"
-                  autoFocus
-                />
-                {isSearching && (
-                  <Loader2 className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-beer-500 animate-spin" />
-                )}
-              </div>
+            <div className="p-3 border-b border-white/10 bg-dark-50 flex-shrink-0 relative z-30">
+              <SearchBar
+                value={searchQuery}
+                onChange={setSearchQuery}
+                onClear={() => setSearchQuery('')}
+                isLoading={isSearching}
+                placeholder="Buscar canción o artista..."
+              />
             </div>
 
             <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y p-3 space-y-2.5">

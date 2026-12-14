@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { searchSongs, getSmartFallbackSongs, reportBlockedSong } from '../controllers/songs.controller.js'
+import { searchSongs, getSmartFallbackSongs, reportBlockedSong, getSearchSuggestions } from '../controllers/songs.controller.js'
 import { requireAuth } from '../middleware/auth.middleware.js'
 
 const router = Router()
@@ -8,6 +8,12 @@ const router = Router()
  * GET /api/songs/search?q=nombre&limit=20&offset=0
  */
 router.get('/search', searchSongs)
+
+/**
+ * GET /api/songs/suggestions?q=texto
+ * Autocompletado instantáneo de YouTube
+ */
+router.get('/suggestions', getSearchSuggestions)
 
 /**
  * GET /api/songs/smart-fallback/:businessSlug

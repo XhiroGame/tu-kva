@@ -108,10 +108,8 @@ class YouTubeProvider extends MusicProvider {
    */
   async search(query, options = {}) {
     const limit = Math.min(options.limit || 30, 45)
-    const cleanQuery = query
-      .replace(/\bmix\b|\b2025\b|\b2026\b|\blive\b|\bcompleto\b|\bfull album\b|\bdisco completo\b/gi, '')
-      .trim()
-    const searchPrompt = cleanQuery || query
+    const searchPrompt = String(query || '').trim()
+    if (!searchPrompt) return []
 
     // 1. Intentar con YouTube Data API v3 oficial si está configurada
     if (process.env.YOUTUBE_API_KEY) {
@@ -125,9 +123,9 @@ class YouTubeProvider extends MusicProvider {
       }
     }
 
-    // 2. Fallback automático con yt-search
+    // 2. Fallback automático con yt-search (con región Colombia / español para resultados exactos de YouTube)
     try {
-      const searchResults = await ytSearch(searchPrompt)
+      const searchResults = await ytSearch({ query: searchPrompt, hl: 'es', gl: 'CO' })
       const videos = searchResults?.videos || []
 
       const MAX_SECONDS = 599
@@ -185,6 +183,8 @@ class YouTubeProvider extends MusicProvider {
       album: null,
       thumbnail_url: video.thumbnail || video.image || null,
       duration: video.seconds || (video.duration?.seconds || 0),
+      views: typeof video.views === 'number' ? video.views : null,
+      uploaded_at: video.ago || null,
       stream_url: `https://www.youtube.com/watch?v=${video.videoId || video.id}`,
     }
   }

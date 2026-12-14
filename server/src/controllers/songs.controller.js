@@ -192,58 +192,63 @@ export async function searchSongs(req, res) {
         })
       }
     } else {
-      let dbMatches = []
+      const queryLower = query.toLowerCase()
+      const wantsLyrics = /\bletra\b|\blyrics?\b/.test(queryLower)
+      const wantsKaraoke = /\bkaraoke\b/.test(queryLower)
 
-      // Helper de confiabilidad basado en historial real de bloqueos (Error 150):
-      // Topic / Cover Audio / Audio / En Vivo tienen tasa casi nula de bloqueo;
-      // videos fan de "Letra/Lyrics" (~40% de bloqueos) y canales VEVO/disqueras se relegan abajo.
-      const scoreReliability = (song) => {
+      // Ajuste suave sobre el orden REAL de relevancia de YouTube:
+      // Nunca destruir el ranking de YouTube; solo dar ligera prioridad a Topic/Audio
+      // y relegar levemente videos fan de Letra/Karaoke cuando no fueron pedidos.
+      const getRelevanceRank = (song, ytIndex) => {
         const title = (song.title || '').toLowerCase()
         const artist = (song.artist || '').toLowerCase()
         const text = `${title} ${artist}`
-        if (/\btopic\b/.test(artist) || /\bcover audio\b|\bvisualizer\b/.test(title)) return 3
-        if (/\baudio\b|\ben vivo\b|\blive\b|\bac[uú]stic/.test(text)) return 2
-        if (/\bkaraoke\b/.test(title) && !/\bkaraoke\b/.test(query.toLowerCase())) return -2
-        if (/\bvevo\b|sony music|universal music|warner music|official\s*(music\s*)?video|video\s*oficial/.test(text)) return -1
-        if (/\bletra\b|\blyrics?\b|lyric\s*video/.test(title)) return -1
-        return 0
+        let adjustment = 0
+        if (/\btopic\b/.test(artist) || /\bcover audio\b|\bvisualizer\b/.test(title)) adjustment = -1.5
+        else if (/\baudio\b|\ben vivo\b|\blive\b|\bac[uú]stic/.test(text)) adjustment = -0.5
+        else if (!wantsKaraoke && /\bkaraoke\b/.test(title)) adjustment = 12
+        else if (!wantsLyrics && /\bletra\b|\blyrics?\b|lyric\s*video/.test(title)) adjustment = 4
+        return ytIndex + adjustment
       }
 
-      // 3. Buscar en Supabase por si ya fue buscada antes (coincidencia rápida en BD)
-      const safeQuery = sanitizePostgrest(query)
-      if (safeQuery.length >= 3) {
-        const { data: matchedRows } = await supabaseAdmin
-          .from('songs')
-          .select('*')
-          .neq('provider', 'cj_branding')
-          .neq('stream_url', 'BLOCKED_EMBED')
-          .or(`title.ilike.%${safeQuery}%,artist.ilike.%${safeQuery}%`)
-          .lt('duration', 600)
-          .gt('duration', 30)
-          .limit(Math.max(limit, 30))
+      // 3. Consultar YouTube primero para replicar la relevancia exacta de YouTube
+      // (searchMemoryCache ya protege búsquedas repetidas por 2 horas).
+      const ytResults = await searchYouTubeWithTimeout(query, { limit: Math.max(limit, 30), offset }, 6500)
+      const rankedYt = ytResults
+        .map((song, idx) => ({ song, rank: getRelevanceRank(song, idx) }))
+        .sort((a, b) => a.rank - b.rank)
+        .map((entry) => entry.song)
 
-        dbMatches = (matchedRows || []).sort((a, b) => scoreReliability(b) - scoreReliability(a))
+      // 4. Respaldo en Supabase si YouTube devolvió pocos resultados o falló
+      let dbMatches = []
+      if (rankedYt.length < 8) {
+        const tokens = sanitizePostgrest(query)
+          .split(/\s+/)
+          .filter((t) => t.length >= 2)
+          .slice(0, 4)
+        if (tokens.length > 0) {
+          let dbQuery = supabaseAdmin
+            .from('songs')
+            .select('*')
+            .neq('provider', 'cj_branding')
+            .neq('stream_url', 'BLOCKED_EMBED')
+            .lt('duration', 600)
+            .gt('duration', 30)
+          for (const tok of tokens) {
+            dbQuery = dbQuery.or(`title.ilike.%${tok}%,artist.ilike.%${tok}%`)
+          }
+          const { data: matchedRows } = await dbQuery.limit(Math.max(limit, 25))
+          dbMatches = matchedRows || []
+        }
       }
 
-      const reliableDbCount = dbMatches.filter((s) => scoreReliability(s) >= 0).length
-
-      // Si ya tenemos suficientes coincidencias confiables en Supabase, responder instantáneamente (< 150ms)
-      if (reliableDbCount >= 6) {
-        results = dbMatches
-      } else {
-        // 4. Complementar con YouTube PRIORIZANDO versiones confiables (Topic / Audio / En Vivo)
-        const ytResults = await searchYouTubeWithTimeout(query, { limit, offset })
-        const sortedYt = [...ytResults].sort((a, b) => scoreReliability(b) - scoreReliability(a))
-        const seen = new Set()
-        results = [...dbMatches, ...sortedYt]
-          .filter((s) => {
-            const id = String(s.provider_song_id || '')
-            if (!id || seen.has(id)) return false
-            seen.add(id)
-            return true
-          })
-          .sort((a, b) => scoreReliability(b) - scoreReliability(a))
-      }
+      const seen = new Set()
+      results = [...rankedYt, ...dbMatches].filter((s) => {
+        const id = String(s.provider_song_id || '')
+        if (!id || seen.has(id)) return false
+        seen.add(id)
+        return true
+      })
     }
 
     // Filtrar estrictamente: solo canciones no bloqueadas con duración válida y MENORES a 10 minutos (600s)
@@ -467,5 +472,50 @@ export async function getSmartFallbackSongs(req, res) {
   } catch (error) {
     console.error('[Smart Fallback Error]', error)
     return res.status(500).json({ success: false, message: error.message })
+  }
+}
+
+const suggestionsCache = new Map()
+const SUGGESTIONS_TTL_MS = 1000 * 60 * 30 // 30 minutos
+
+/**
+ * GET /api/songs/suggestions?q=texto
+ * Autocompletado en tiempo real de YouTube (Google Suggest yt)
+ */
+export async function getSearchSuggestions(req, res) {
+  try {
+    const q = (req.query.q || '').trim()
+    if (q.length < 2) {
+      return res.json({ success: true, data: [] })
+    }
+
+    const key = q.toLowerCase()
+    const cached = suggestionsCache.get(key)
+    if (cached && Date.now() - cached.ts < SUGGESTIONS_TTL_MS) {
+      return res.json({ success: true, data: cached.items })
+    }
+
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 1800)
+    try {
+      const url = `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=es&gl=CO&q=${encodeURIComponent(q)}`
+      const r = await fetch(url, { signal: controller.signal })
+      if (!r.ok) return res.json({ success: true, data: [] })
+      const payload = await r.json()
+      const items = Array.isArray(payload?.[1])
+        ? payload[1].filter((s) => typeof s === 'string').slice(0, 8)
+        : []
+
+      if (suggestionsCache.size >= 500) {
+        const oldestKey = suggestionsCache.keys().next().value
+        suggestionsCache.delete(oldestKey)
+      }
+      suggestionsCache.set(key, { items, ts: Date.now() })
+      return res.json({ success: true, data: items })
+    } finally {
+      clearTimeout(timer)
+    }
+  } catch {
+    return res.json({ success: true, data: [] })
   }
 }

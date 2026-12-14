@@ -64,6 +64,7 @@ export default function ClientPage() {
   const [searchQuery, setSearchQuery] = useState('')
   const [isSearching, setIsSearching] = useState(false)
   const [searchResults, setSearchResults] = useState([])
+  const [resultFilter, setResultFilter] = useState('all')
   const [addedSongIds, setAddedSongIds] = useState(new Set())
   const [addingSongId, setAddingSongId] = useState(null)
   const [previewSong, setPreviewSong] = useState(null)
@@ -561,14 +562,48 @@ export default function ClientPage() {
         {activeTab === 'search' && (
           <div className="space-y-3 animate-fade-in w-full max-w-full">
             {/* Barra de Búsqueda Fija y Destacada */}
-            <div className="sticky top-2 z-30 bg-dark-200/95 backdrop-blur-md py-1.5 -mx-1 px-1 rounded-2xl">
+            <div className="sticky top-2 z-30 bg-dark-200/95 backdrop-blur-md py-1.5 -mx-1 px-1 rounded-2xl space-y-2">
               <SearchBar
                 value={searchQuery}
-                onChange={handleQueryChange}
-                onSearch={handleImmediateSearch}
-                onClear={handleClearSearch}
+                onChange={(val) => {
+                  setResultFilter('all')
+                  handleQueryChange(val)
+                }}
+                onSearch={(val) => {
+                  setResultFilter('all')
+                  handleImmediateSearch(val)
+                }}
+                onClear={() => {
+                  setResultFilter('all')
+                  handleClearSearch()
+                }}
                 isLoading={isSearching}
               />
+
+              {/* Filtros rápidos estilo YouTube cuando hay búsqueda activa */}
+              {searchQuery.trim().length > 0 && searchResults.length > 0 && !isSearching && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none touch-pan-x">
+                  {[
+                    { id: 'all', label: 'Todos' },
+                    { id: 'official', label: 'Audio / Oficial' },
+                    { id: 'live', label: 'En Vivo' },
+                    { id: 'lyrics', label: 'Letra' },
+                  ].map((chip) => (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setResultFilter(chip.id)}
+                      className={`whitespace-nowrap px-3 py-1 rounded-xl text-[11px] font-bold transition-all flex-shrink-0 touch-manipulation ${
+                        resultFilter === chip.id
+                          ? 'bg-beer-500 text-dark-200 shadow-sm shadow-beer/25'
+                          : 'bg-dark-100 text-gray-300 border border-white/10 hover:text-white'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Subtítulo de estado de resultados */}
@@ -624,16 +659,33 @@ export default function ClientPage() {
               </div>
             ) : searchResults.length > 0 ? (
               <div className="space-y-2.5">
-                {searchResults.map((song) => (
-                  <SongCard
-                    key={song.provider_song_id}
-                    song={song}
-                    onAdd={handleAddSong}
-                    onPreview={(s) => setPreviewSong(s)}
-                    isAdding={addingSongId === song.provider_song_id}
-                    isAdded={addedSongIds.has(song.provider_song_id)}
-                  />
-                ))}
+                {(() => {
+                  const filtered = searchResults.filter((song) => {
+                    if (resultFilter === 'all') return true
+                    const text = `${song.title || ''} ${song.artist || ''}`.toLowerCase()
+                    if (resultFilter === 'official') {
+                      return /\btopic\b|\baudio\b|oficial|official|vevo|visualizer/.test(text)
+                    }
+                    if (resultFilter === 'live') {
+                      return /en\s*vivo|\blive\b|concierto|parranda/.test(text)
+                    }
+                    if (resultFilter === 'lyrics') {
+                      return /\bletra\b|\blyrics?\b/.test(text)
+                    }
+                    return true
+                  })
+                  const list = filtered.length > 0 ? filtered : searchResults
+                  return list.map((song) => (
+                    <SongCard
+                      key={song.provider_song_id}
+                      song={song}
+                      onAdd={handleAddSong}
+                      onPreview={(s) => setPreviewSong(s)}
+                      isAdding={addingSongId === song.provider_song_id}
+                      isAdded={addedSongIds.has(song.provider_song_id)}
+                    />
+                  ))
+                })()}
               </div>
             ) : (
               <div className="card p-6 text-center border-dashed border-dark-border/80 rounded-2xl bg-dark-50/40">

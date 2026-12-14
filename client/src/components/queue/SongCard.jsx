@@ -1,6 +1,13 @@
 import React from 'react'
 import { Plus, Check, Music, Play } from 'lucide-react'
 
+export function formatViews(views) {
+  if (!views || isNaN(views) || views <= 0) return ''
+  if (views >= 1_000_000) return `${(views / 1_000_000).toFixed(1).replace(/\.0$/, '')}M vistas`
+  if (views >= 1_000) return `${Math.round(views / 1_000)}K vistas`
+  return `${views} vistas`
+}
+
 /**
  * Formatea duración en segundos a MM:SS
  */
@@ -38,8 +45,9 @@ export function getSongBadges(title = '') {
  * SongCard - Tarjeta responsiva con miniatura 16:9 tipo YouTube, badges y vista previa opcional
  */
 export default function SongCard({ song, onAdd, onPreview, isAdding = false, isAdded = false }) {
-  const { title, artist, thumbnail_url, duration } = song
+  const { title, artist, thumbnail_url, duration, views } = song
   const badges = getSongBadges(title)
+  const viewsText = formatViews(views)
 
   const thumbnailContent = (
     <>
@@ -98,6 +106,7 @@ export default function SongCard({ song, onAdd, onPreview, isAdding = false, isA
           </h4>
           <p className="text-[11px] sm:text-xs text-gray-400 truncate mt-0.5 font-medium">
             {artist}
+            {viewsText ? <span className="text-gray-500"> • {viewsText}</span> : null}
           </p>
         </div>
 

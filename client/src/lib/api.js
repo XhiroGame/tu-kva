@@ -116,6 +116,14 @@ export const searchSongs = (query, options = {}) =>
   )
 
 /**
+ * Autocompletado en tiempo real estilo YouTube.
+ */
+export const getSearchSuggestions = (query, options = {}) =>
+  apiFetch(`/songs/suggestions?q=${encodeURIComponent(query)}`, {
+    signal: options.signal,
+  })
+
+/**
  * Obtener canciones más sonadas del bar / ambiente inteligente
  * @param {string} businessSlug
  * @param {string[]} excludeIds - IDs de canciones recientes a evitar repetir

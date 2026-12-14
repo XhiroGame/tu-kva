@@ -11,6 +11,7 @@ import {
 import toast from 'react-hot-toast'
 
 import Logo from '@/components/ui/Logo'
+import SearchBar from '@/components/ui/SearchBar'
 import { formatDuration, getSongBadges } from '@/components/queue/SongCard'
 import { getQueue, updateQueueItem, removeFromQueue, reorderQueue, sendPlayerHeartbeat, getSmartFallback, searchSongs, addToQueue, reportBlockedSong } from '@/lib/api'
 import { supabase } from '@/lib/supabase'
@@ -3007,21 +3008,14 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
             </div>
 
             {/* Input de Búsqueda Destacado */}
-            <div className="p-4 border-b border-white/10 bg-dark-50 flex-shrink-0">
-              <div className="relative w-full">
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-beer-400" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Buscar cualquier canción, artista o género para el bar..."
-                  className="input-field pl-11 pr-11 py-3.5 text-base w-full min-w-0 bg-dark-100 border-2 border-beer-500/50 focus:border-beer-400 shadow-lg shadow-beer/10"
-                  autoFocus
-                />
-                {isSearching && (
-                  <Loader2 className="absolute right-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-beer-500 animate-spin" />
-                )}
-              </div>
+            <div className="p-4 border-b border-white/10 bg-dark-50 flex-shrink-0 relative z-30">
+              <SearchBar
+                value={searchQuery}
+                onChange={setSearchQuery}
+                onClear={() => setSearchQuery('')}
+                isLoading={isSearching}
+                placeholder="Buscar cualquier canción, artista o género para el bar..."
+              />
             </div>
 
             {/* Resultados de Búsqueda en Grid 16:9 */}
