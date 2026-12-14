@@ -581,7 +581,13 @@ export default function RemoteControlPage() {
             </div>
 
             <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y p-3 space-y-2.5">
-              {searchResults.length > 0 ? (
+              {isSearching ? (
+                <div className="flex flex-col items-center justify-center py-14 text-center space-y-2">
+                  <Loader2 className="w-8 h-8 text-beer-400 animate-spin" />
+                  <p className="text-sm font-bold text-white">Buscando canciones...</p>
+                  <p className="text-xs text-gray-400">"{searchQuery}"</p>
+                </div>
+              ) : searchResults.length > 0 ? (
                 searchResults.map((song) => {
                   const badges = getSongBadges(song.title)
                   return (

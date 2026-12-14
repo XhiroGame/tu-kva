@@ -72,6 +72,7 @@ export default function ClientPage() {
   // Referencias de optimización para búsquedas instantáneas
   const clientSearchCache = useRef(new Map())
   const activeAbortController = useRef(null)
+  const skipNextDebounceRef = useRef(false)
 
   // Cargar caché instantánea de marca por negocio para evitar parpadeo del color por defecto
   const cachedBrand = (() => {
@@ -307,15 +308,17 @@ export default function ClientPage() {
     if (activeAbortController.current) {
       activeAbortController.current.abort()
     }
-    activeAbortController.current = new AbortController()
+    const currentController = new AbortController()
+    activeAbortController.current = currentController
 
     setIsSearching(true)
 
     try {
       const response = await searchSongs(q, {
         limit: 30,
-        signal: activeAbortController.current.signal,
+        signal: currentController.signal,
       })
+      if (currentController.signal.aborted) return
       if (response?.data) {
         const filtered = response.data.filter((s) => s.duration > 30 && s.duration < 600)
         setCachedSearch(cacheKey, filtered)
@@ -328,7 +331,10 @@ export default function ClientPage() {
         console.warn('Error al buscar canciones:', error)
       }
     } finally {
-      setIsSearching(false)
+      // Solo apagar el spinner si esta petición sigue siendo la más reciente
+      if (activeAbortController.current === currentController) {
+        setIsSearching(false)
+      }
     }
   }
 
@@ -349,6 +355,10 @@ export default function ClientPage() {
     if (!q) {
       return
     }
+    if (skipNextDebounceRef.current) {
+      skipNextDebounceRef.current = false
+      return
+    }
 
     const cacheKey = q.toLowerCase()
     const cached = getCachedSearch(cacheKey)
@@ -365,8 +375,9 @@ export default function ClientPage() {
     return () => clearTimeout(timer)
   }, [searchQuery])
 
-  // Búsqueda inmediata al pulsar Enter o tocar un chip de género
+  // Búsqueda inmediata al pulsar Enter, elegir sugerencia o tocar un chip de género
   const handleImmediateSearch = (queryText) => {
+    skipNextDebounceRef.current = true
     setSearchQuery(queryText)
     setIsSearching(true)
     performSearch(queryText)

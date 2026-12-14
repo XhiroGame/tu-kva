@@ -3020,7 +3020,13 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
 
             {/* Resultados de Búsqueda en Grid 16:9 */}
             <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y p-3 sm:p-4">
-              {searchResults.length > 0 ? (
+              {isSearching ? (
+                <div className="flex flex-col items-center justify-center py-16 text-center space-y-2.5">
+                  <Loader2 className="w-9 h-9 text-beer-400 animate-spin" />
+                  <p className="text-sm font-bold text-white">Buscando canciones...</p>
+                  <p className="text-xs text-gray-400">"{searchQuery}"</p>
+                </div>
+              ) : searchResults.length > 0 ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {searchResults.map((song) => {
                     const badges = getSongBadges(song.title)
