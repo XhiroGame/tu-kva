@@ -25,7 +25,7 @@ setInterval(() => {
       deviceRequestsMap.set(key, valid)
     }
   }
-}, 15 * 60 * 1000)
+}, 15 * 60 * 1000).unref?.()
 
 /**
  * Resuelve un negocio por su slug exacto (manteniendo soporte automático para 'tu-kva')
