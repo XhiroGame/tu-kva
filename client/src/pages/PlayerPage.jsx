@@ -760,12 +760,12 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
     }
   }, [businessSlug])
 
-  // Registrar ID de canción reproducida para no repetirla en modo aleatorio (memoria + sessionStorage, últimos 40)
+  // Registrar ID de canción reproducida para no repetirla en modo aleatorio (memoria + sessionStorage, últimos 80)
   const recordPlayedSongId = (videoId) => {
     if (!videoId) return
     const idStr = String(videoId)
     const filtered = recentPlayedIdsRef.current.filter((id) => id !== idStr)
-    const updated = [idStr, ...filtered].slice(0, 40)
+    const updated = [idStr, ...filtered].slice(0, 80)
     recentPlayedIdsRef.current = updated
     try {
       sessionStorage.setItem(`cj_recent_played_${businessSlug}`, JSON.stringify(updated))
@@ -842,7 +842,7 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
           sid &&
           sid !== String(currentVid || '') &&
           !failedVideoIdsRef.current.has(sid) &&
-          !recentPlayedIdsRef.current.slice(0, 10).includes(sid)
+          !recentPlayedIdsRef.current.includes(sid)
         )
       })
 

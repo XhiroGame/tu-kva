@@ -402,18 +402,49 @@ export async function getSmartFallbackSongs(req, res) {
     const parsedLimit = parseInt(req.query.limit, 10)
     const resultLimit = Number.isFinite(parsedLimit)
       ? Math.min(Math.max(parsedLimit, 1), 50)
-      : 15
+      : 25
 
-    // Si hay suficientes canciones más sonadas disponibles en el historial del bar (al menos 3 distintas),
-    // usar el Top solicitado; si quedan menos de 3 tras excluir recientes, complementar con el catálogo global
-    // para que el modo aleatorio NUNCA entre en bucle repitiendo 1 o 2 temas.
-    if (filteredMostPlayed.length >= 3) {
-      const topPool = filteredMostPlayed.slice(0, resultLimit)
+    const isStrictTopRequest = excludeIds.size === 0 && Number.isFinite(parsedLimit)
+
+    // Helper Fisher-Yates para mezclar con variedad real
+    const shuffleArray = (arr) => {
+      const copy = [...arr]
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1))
+        ;[copy[i], copy[j]] = [copy[j], copy[i]]
+      }
+      return copy
+    }
+
+    // Si es la petición explícita del Top (ej. Top 20 Offline sin exclusiones), mantener orden estricto por play_count
+    if (isStrictTopRequest && filteredMostPlayed.length >= 3) {
       return res.json({
         success: true,
         source: 'most_played_bar',
         detectedStyle: 'Las más sonadas del bar',
-        data: topPool,
+        data: filteredMostPlayed.slice(0, resultLimit),
+      })
+    }
+
+    // Para modo ambiente: usar un pool amplio del historial (hasta 120 canciones distintas, no solo el Top 15)
+    // mezclado con catálogo del mismo estilo para evitar que suenen repetidas cada par de horas.
+    if (filteredMostPlayed.length >= 3) {
+      const topFavorites = shuffleArray(filteredMostPlayed.slice(0, 25)).slice(0, 8)
+      const restHistory = shuffleArray(filteredMostPlayed.slice(25, 140))
+      const seenPool = new Set()
+      const variedPool = []
+      for (const s of [...topFavorites, ...restHistory, ...shuffleArray(filteredMostPlayed)]) {
+        const k = String(s.provider_song_id)
+        if (seenPool.has(k)) continue
+        seenPool.add(k)
+        variedPool.push(s)
+        if (variedPool.length >= resultLimit) break
+      }
+      return res.json({
+        success: true,
+        source: 'most_played_bar',
+        detectedStyle: 'Ambiente variado del bar',
+        data: variedPool,
       })
     }
 
