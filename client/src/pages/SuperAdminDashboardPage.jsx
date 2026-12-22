@@ -25,6 +25,7 @@ import {
   Copy,
   Smartphone,
   Trash2,
+  CreditCard,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
@@ -34,8 +35,10 @@ import {
   createSuperAdminBusiness,
   toggleBusinessStatus,
   updateBusinessPlan,
+  updateBusinessBilling,
   deleteSuperAdminBusiness,
 } from '@/lib/api'
+import { getBillingStatus, formatCop } from '@/components/ui/BillingReminderModal'
 import { BRAND_COLOR_PRESETS, applyBusinessTheme } from '@/lib/theme'
 
 const PLAN_OPTIONS = [
@@ -71,6 +74,9 @@ export default function SuperAdminDashboardPage() {
     rateLimitMode: 'table_and_device',
     planTier: 'basico',
   })
+
+  const [editingBillingId, setEditingBillingId] = useState(null)
+  const [billingDraft, setBillingDraft] = useState({ monthlyFee: '', nextBillingDate: '' })
 
   // Subir logotipo desde archivo y optimizarlo automáticamente a Base64 ligero
   const handleNewBizLogoUpload = (e) => {
@@ -192,6 +198,35 @@ export default function SuperAdminDashboardPage() {
       }
     } catch (error) {
       toast.error(error.message || 'Error al cambiar el plan del negocio')
+    }
+  }
+
+  // Registrar pago (+1 mes) o editar mensualidad de un negocio
+  const handleMarkPaid = async (biz) => {
+    try {
+      const res = await updateBusinessBilling(biz.id, { markPaid: true })
+      if (res?.success) {
+        toast.success(res.message || 'Pago registrado (+1 mes)')
+        fetchAllBusinesses()
+      }
+    } catch (error) {
+      toast.error(error.message || 'Error al registrar pago')
+    }
+  }
+
+  const handleSaveBilling = async (biz) => {
+    try {
+      const res = await updateBusinessBilling(biz.id, {
+        monthlyFee: billingDraft.monthlyFee === '' ? 0 : Number(billingDraft.monthlyFee),
+        nextBillingDate: billingDraft.nextBillingDate || null,
+      })
+      if (res?.success) {
+        toast.success('Mensualidad actualizada')
+        setEditingBillingId(null)
+        fetchAllBusinesses()
+      }
+    } catch (error) {
+      toast.error(error.message || 'Error al guardar mensualidad')
     }
   }
 
@@ -1018,6 +1053,98 @@ export default function SuperAdminDashboardPage() {
                         )
                       })()}
                     </div>
+
+                    {/* Control de Mensualidad / Cobro */}
+                    {(() => {
+                      const bStatus = getBillingStatus(biz.branding?.nextBillingDate)
+                      const isEditing = editingBillingId === biz.id
+                      return (
+                        <div className="pt-2.5 border-t border-white/10 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-gray-300 flex items-center gap-1.5">
+                              <CreditCard className="w-3.5 h-3.5 text-beer-400" />
+                              <span>Mensualidad: {formatCop(biz.branding?.monthlyFee)}</span>
+                            </span>
+                            {bStatus ? (
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  bStatus.isOverdue
+                                    ? 'bg-red-500/20 text-red-400 border border-red-500/30'
+                                    : bStatus.shouldRemind
+                                    ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                                    : 'bg-green-500/20 text-green-400 border border-green-500/30'
+                                }`}
+                              >
+                                {bStatus.isOverdue
+                                  ? `Vencido (${Math.abs(bStatus.daysUntilDue)}d)`
+                                  : bStatus.isDueToday
+                                  ? 'Vence hoy'
+                                  : bStatus.isDueSoon
+                                  ? `Vence en ${bStatus.daysUntilDue}d`
+                                  : `Al día (${bStatus.formattedDueDate})`}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-gray-500">Sin fecha</span>
+                            )}
+                          </div>
+
+                          {isEditing ? (
+                            <div className="flex flex-wrap items-center gap-2 bg-dark-100 p-2 rounded-xl border border-white/10">
+                              <input
+                                type="number"
+                                value={billingDraft.monthlyFee}
+                                onChange={(e) => setBillingDraft((d) => ({ ...d, monthlyFee: e.target.value }))}
+                                placeholder="Valor (ej. 40000)"
+                                className="w-28 px-2 py-1 rounded-lg bg-dark-200 border border-white/10 text-xs text-white"
+                              />
+                              <input
+                                type="date"
+                                value={billingDraft.nextBillingDate}
+                                onChange={(e) => setBillingDraft((d) => ({ ...d, nextBillingDate: e.target.value }))}
+                                className="px-2 py-1 rounded-lg bg-dark-200 border border-white/10 text-xs text-white"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleSaveBilling(biz)}
+                                className="px-2.5 py-1 rounded-lg bg-beer-500 text-dark-200 font-bold text-xs"
+                              >
+                                Guardar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingBillingId(null)}
+                                className="px-2 py-1 rounded-lg bg-white/10 text-gray-300 text-xs"
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleMarkPaid(biz)}
+                                className="px-2.5 py-1 rounded-lg bg-green-500/15 hover:bg-green-500/25 border border-green-500/30 text-green-300 font-bold text-[11px] transition-colors"
+                              >
+                                Registrar pago (+1 mes)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingBillingId(biz.id)
+                                  setBillingDraft({
+                                    monthlyFee: biz.branding?.monthlyFee ?? '',
+                                    nextBillingDate: biz.branding?.nextBillingDate ?? '',
+                                  })
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 text-[11px]"
+                              >
+                                Editar fecha / valor
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })()}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 mt-4 pt-3 border-t border-white/10">

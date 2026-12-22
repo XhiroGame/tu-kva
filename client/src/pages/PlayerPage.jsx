@@ -12,6 +12,7 @@ import toast from 'react-hot-toast'
 
 import Logo from '@/components/ui/Logo'
 import SearchBar from '@/components/ui/SearchBar'
+import BillingReminderModal from '@/components/ui/BillingReminderModal'
 import { formatDuration, getSongBadges } from '@/components/queue/SongCard'
 import { getQueue, updateQueueItem, removeFromQueue, reorderQueue, sendPlayerHeartbeat, getSmartFallback, searchSongs, addToQueue, reportBlockedSong, verifyQueueItem } from '@/lib/api'
 import { supabase } from '@/lib/supabase'
@@ -2402,7 +2403,7 @@ export default function PlayerPage({ businessSlugProp = null, isMinimized = fals
           : 'min-h-screen bg-dark-950 text-white flex flex-col justify-between p-4 lg:p-8 font-sans selection:bg-beer-500'
       }
     >
-      {/* Cabecera compacta solo cuando está en modo Mini-Reproductor flotante (navegando en Panel Admin) */}
+      {!isMinimized && <BillingReminderModal businessSlug={businessSlug} businessName={businessName} />}
       <div
         className={
           isMinimized

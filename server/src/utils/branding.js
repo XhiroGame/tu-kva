@@ -33,6 +33,9 @@ const DEFAULT_BRANDING = {
   planTier: 'basico',
   planLabel: 'Plan Básico',
   maxTables: 10,
+  monthlyFee: null,
+  billingStartDate: null,
+  nextBillingDate: null,
 }
 
 // Caché en memoria para respuestas instantáneas
@@ -88,6 +91,18 @@ export async function getBusinessBranding(businessId) {
       planTier: planCfg.planTier,
       planLabel: planCfg.planLabel,
       maxTables: planCfg.maxTables,
+      monthlyFee:
+        Number.isFinite(Number(parsedColors.monthlyFee)) && Number(parsedColors.monthlyFee) >= 0
+          ? Number(parsedColors.monthlyFee)
+          : null,
+      billingStartDate:
+        typeof parsedColors.billingStartDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsedColors.billingStartDate)
+          ? parsedColors.billingStartDate
+          : null,
+      nextBillingDate:
+        typeof parsedColors.nextBillingDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsedColors.nextBillingDate)
+          ? parsedColors.nextBillingDate
+          : null,
     }
 
     brandingCache.set(String(businessId), { data: branding, loadedAt: Date.now() })
@@ -114,6 +129,9 @@ export async function saveBusinessBranding(
     rateLimitMode,
     planTier,
     maxTables,
+    monthlyFee,
+    billingStartDate,
+    nextBillingDate,
   }
 ) {
   if (!businessId) throw new Error('businessId requerido')
@@ -164,6 +182,18 @@ export async function saveBusinessBranding(
     planTier: planCfg.planTier,
     planLabel: planCfg.planLabel,
     maxTables: planCfg.maxTables,
+    monthlyFee:
+      monthlyFee !== undefined && monthlyFee !== null && monthlyFee !== ''
+        ? Math.max(0, parseInt(monthlyFee, 10) || 0)
+        : existing.monthlyFee ?? null,
+    billingStartDate:
+      billingStartDate !== undefined
+        ? (typeof billingStartDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(billingStartDate) ? billingStartDate : null)
+        : existing.billingStartDate ?? null,
+    nextBillingDate:
+      nextBillingDate !== undefined
+        ? (typeof nextBillingDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(nextBillingDate) ? nextBillingDate : null)
+        : existing.nextBillingDate ?? null,
   }
 
   // 2. Persistir en la tabla songs bajo el proveedor reservado 'cj_branding' (no requiere migración SQL manual)
@@ -185,6 +215,9 @@ export async function saveBusinessBranding(
           rateLimitMode: cleanBranding.rateLimitMode,
           planTier: cleanBranding.planTier,
           maxTables: cleanBranding.maxTables,
+          monthlyFee: cleanBranding.monthlyFee,
+          billingStartDate: cleanBranding.billingStartDate,
+          nextBillingDate: cleanBranding.nextBillingDate,
         }),
       },
       { onConflict: 'provider,provider_song_id' }

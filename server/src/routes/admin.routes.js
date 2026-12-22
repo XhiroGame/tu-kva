@@ -359,6 +359,55 @@ router.patch('/super/businesses/:businessId/plan', async (req, res) => {
 })
 
 /**
+ * PATCH /api/admin/super/businesses/:businessId/billing
+ * Actualiza mensualidad, fecha de inicio/próximo corte o registra pago (+1 mes)
+ */
+router.patch('/super/businesses/:businessId/billing', async (req, res) => {
+  try {
+    const isSuper = await checkIsSuperAdmin(req.user)
+    if (!isSuper) {
+      return res.status(403).json({
+        success: false,
+        message: 'Acceso restringido a CJ Systems SuperAdmin',
+      })
+    }
+
+    const { businessId } = req.params
+    const { monthlyFee, billingStartDate, nextBillingDate, markPaid } = req.body || {}
+    const current = await getBusinessBranding(businessId)
+
+    let targetNextDate = nextBillingDate !== undefined ? nextBillingDate : current.nextBillingDate
+    if (markPaid) {
+      const baseStr = current.nextBillingDate || new Date().toISOString().slice(0, 10)
+      const [y, m, d] = baseStr.split('-').map(Number)
+      const nextMonthDate = new Date(Date.UTC(y, m, d)) // m is already 1-based, so UTC(y, m, d) = +1 month
+      // Si el día se desborda (ej. 31 -> feb), ajustar al último día del mes
+      if (nextMonthDate.getUTCMonth() !== m % 12) {
+        nextMonthDate.setUTCDate(0)
+      }
+      targetNextDate = nextMonthDate.toISOString().slice(0, 10)
+    }
+
+    const updated = await saveBusinessBranding(businessId, {
+      monthlyFee,
+      billingStartDate,
+      nextBillingDate: targetNextDate,
+    })
+
+    return res.json({
+      success: true,
+      message: markPaid
+        ? `Pago registrado. Próximo vencimiento: ${updated.nextBillingDate}`
+        : 'Suscripción actualizada',
+      branding: updated,
+    })
+  } catch (error) {
+    console.error('[SuperAdmin Update Billing Error]', error)
+    return res.status(500).json({ success: false, message: 'Error al actualizar la mensualidad' })
+  }
+})
+
+/**
  * DELETE /api/admin/super/businesses/:businessId
  * Elimina completamente un negocio cliente (sus mesas, cola, branding y usuario admin en Supabase Auth)
  * para poder recrearlo limpio o darlo de baja definitivamente.

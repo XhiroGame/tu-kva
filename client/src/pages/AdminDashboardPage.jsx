@@ -10,6 +10,7 @@ import toast from 'react-hot-toast'
 
 import Logo from '@/components/ui/Logo'
 import InstallPwaButton from '@/components/ui/InstallPwaButton'
+import BillingReminderModal from '@/components/ui/BillingReminderModal'
 import { useApp } from '@/context/AppContext'
 import {
   getTables,
@@ -280,6 +281,9 @@ export default function AdminDashboardPage() {
 
   return (
     <div className="min-h-screen bg-dark-200 text-white font-sans selection:bg-beer-500 flex flex-col justify-between">
+      {!isSuperAdmin && (
+        <BillingReminderModal businessSlug={businessSlug} businessName={brandingForm.name || businessName} />
+      )}
       <div>
         {/* Top Header */}
         <header className="border-b border-white/10 px-6 py-4 flex items-center justify-between bg-dark-100/80 sticky top-0 z-40 backdrop-blur-md">

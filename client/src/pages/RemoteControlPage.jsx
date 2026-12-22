@@ -30,6 +30,7 @@ import toast from 'react-hot-toast'
 import Logo from '@/components/ui/Logo'
 import InstallPwaButton from '@/components/ui/InstallPwaButton'
 import SearchBar from '@/components/ui/SearchBar'
+import BillingReminderModal from '@/components/ui/BillingReminderModal'
 import { formatDuration, getSongBadges } from '@/components/queue/SongCard'
 import {
   getQueue,
@@ -286,6 +287,7 @@ export default function RemoteControlPage() {
 
   return (
     <div className="min-h-[100dvh] bg-dark-950 text-white font-sans flex flex-col justify-between pb-28 overflow-x-clip">
+      <BillingReminderModal businessSlug={businessSlug} businessName={businessName} />
       <div className="w-full max-w-lg mx-auto px-4 pt-4 space-y-4">
         {/* Cabecera Móvil */}
         <header className="flex items-center justify-between border-b border-white/10 pb-3">

@@ -357,6 +357,15 @@ export const updateBusinessPlan = (businessId, planTier) =>
   })
 
 /**
+ * Update billing fee/dates or register a +1 month payment for a client business.
+ */
+export const updateBusinessBilling = (businessId, payload) =>
+  apiFetch(`/admin/super/businesses/${businessId}/billing`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  })
+
+/**
  * Delete a client business completely (SuperAdmin only).
  * @param {string} businessId
  */
